@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.142 — dependency update
+
+`capant` 0.1.0 -> 0.1.15. No antspawn code changed. 0.1.15 carries four fixes to matrix handling: `write` marks values it cannot round-trip `!unwritable` (which `parse` refuses), a `yes` dated further in the future than `max_age_secs` is stale, a panicking probe is recorded `Unverified`, and `check` no longer fails on committed rows of other kinds. Verified with `cargo fmt --check`, `cargo clippy --all-targets`, `cargo test --lib` and the SPDX gate.
+
 ## 0.0.141 — **BREAKING**: runner VMs get a fresh per-guest password; the fixed guest credential file is gone from the adapter
 
 ROADMAP row 40 per the PM ruling of 2026-11-26 (no long-lived guest credential). `VmBackend` now makes a fresh password per VM (`adapter::guest_secret::fresh`: 32 random bytes, `Aa1-` + hex), `VmHost::provision` hands it to the host PowerShell on stdin, which makes `%LOCALAPPDATA%\antspawn\guests` this-user-and-SYSTEM only (inheritance removed, ACL read back before any secret is written), stores it as a DPAPI CurrentUser blob in `<vm>.cred` there and puts it on the VM bus as a data-exchange item; PowerShell Direct reads that VM's blob, the item is removed once the guest answered, the blob is removed with the VM. `VmHostConfig.guest_credential` and `VmTransport.guest_credential` became `secret_dir`; `spawn adapter --check` now creates and checks that folder is writable, non-elevated (exit 2 on `guest secret:` problems). `scripts/guest-bootstrap.ps1` is the guest-side startup task. `script_create` keeps the Key-Value Pair Exchange service. Red-first tests: two builds give two different passwords; the password is on stdin and in no script text, error or bootstrap code (with known-bad controls); the item is sealed only after the guest answered; the blob goes with its VM after `Remove-VM`.
