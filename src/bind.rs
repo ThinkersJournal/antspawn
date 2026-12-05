@@ -119,7 +119,18 @@ fn deny_script_run(paths: &[(&Path, bool)], who: &str) -> Result<(), String> {
         // stored SYNCHRONIZE in the ACE (measured 2026-11-17, ROADMAP row 29: the account could not
         // list `.git`, so `git status` failed), so the rule goes in through `Set-Acl`, which stores
         // exactly the rights named.
-        let q = |s: &str| s.replace('\'', "''");
+        // PowerShell closes a single-quoted literal on any of these five, not only the ASCII one;
+        // each is held inside the literal by doubling it.
+        let q = |s: &str| {
+            let mut out = String::with_capacity(s.len());
+            for c in s.chars() {
+                if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+                    out.push(c);
+                }
+                out.push(c);
+            }
+            out
+        };
         // .NET calls, not the `Get-Acl`/`Set-Acl` cmdlets: on the GitHub Windows runner the inherited
         // PSModulePath made Windows PowerShell fail to load Microsoft.PowerShell.Security (CI run
         // 44429020557), and the variable is cleared below as well.
@@ -759,6 +770,35 @@ pub(crate) mod tests {
         let e = open(&root, &j, &f).err().unwrap();
         assert!(e.contains("reparse"), "{e}");
         assert!(f.log.borrow().is_empty());
+    }
+
+    /// PowerShell ends a single-quoted literal at U+2018, U+2019, U+201A and U+201B as well as at
+    /// `'`, and all four are legal in a file name. A path must stay data: the deny lands on that very
+    /// path and nothing named in it runs.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_with_any_powershell_quote_character_stays_data() {
+        let quotes = ['\'', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}'];
+        for (i, c) in quotes.into_iter().enumerate() {
+            let tag = format!("antspawn-quote-{}-{i}", std::process::id());
+            let marker = std::env::current_dir()
+                .unwrap()
+                .join(format!("{tag}.marker"));
+            let _ = fs::remove_file(&marker);
+            let root = dir(&format!("quote-{i}"));
+            let odd = root.join(format!("a{c};Set-Content {tag}.marker 1;{c}b"));
+            fs::create_dir_all(&odd).unwrap();
+            let r = Icacls.deny_writes(&odd, "Guests", true);
+            let ran = marker.exists();
+            let acl = icacls(&[odd.as_os_str()]);
+            let _ = icacls(&[odd.as_os_str(), "/remove:d".as_ref(), "Guests".as_ref()]);
+            let _ = fs::remove_file(&marker);
+            let _ = fs::remove_dir_all(&root);
+            assert!(!ran, "U+{:04X}: text in the path ran", u32::from(c));
+            r.unwrap_or_else(|e| panic!("U+{:04X}: {e}", u32::from(c)));
+            let acl = acl.unwrap();
+            assert!(acl.contains("DENY"), "U+{:04X}: {acl}", u32::from(c));
+        }
     }
 
     /// The real `icacls` on a throwaway tree, with the built-in Guests group standing in for the

@@ -1,0 +1,1 @@
+- Paths are now passed to the access-rule step correctly whatever characters their names hold.
