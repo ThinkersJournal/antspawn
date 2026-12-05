@@ -54,7 +54,7 @@ function Cred {
 function Oneapi {
     $o = Join-Path ${env:ProgramFiles(x86)} 'Intel\oneAPI'
     foreach ($f in 'impi.dll', 'libifcoremd.dll', 'libmmd.dll', 'svml_dispmd.dll', 'libiomp5md.dll') {
-        # oneAPI's umbrella folder (2026.1in) holds 0-byte symlinks to the real DLLs: take the first real file.
+        # oneAPI's umbrella folder (2026.1\bin) holds 0-byte symlinks to the real DLLs: take the first real file.
         $h = Get-ChildItem -LiteralPath $o -Filter $f -Recurse -ErrorAction SilentlyContinue | Where-Object { -not $_.LinkType -and $_.Length -gt 0 -and $_.FullName -notmatch "bin32|ia32|[\/]x86[\/]|win32" } | Select-Object -First 1
         [pscustomobject]@{ Name = $f; Path = if ($h) { $h.FullName } else { '(not found)' }; Bytes = if ($h) { $h.Length } else { 0 } }
     }

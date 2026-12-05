@@ -62,6 +62,12 @@ Declared in the adapter config, on the group: `egress = ["host:443", ...]`, extr
 `egress-approved.toml` (a file CireSnave's decision updates: `host`, `repo`, `approved = "board N / date"`, `reason`). So an exception is named, per project, approved, and visible in review.
 Wildcards in an exception are refused unless the approval says so by name. `spawn adapter --check` prints each group's effective list. Not built.
 
+## Running unattended
+
+`scripts/adapter-task.ps1 -Task Egress -Config <adapter.toml>` registers `AntSpawnEgress` for the current user (at logon, limited, no stored password; dry run unless `-Apply`; `-Undo -Apply` removes it). It runs `scripts/egress-run.ps1`, which starts `spawn-egress --config <adapter.toml> --log-dir <dir>` (default `%LOCALAPPDATA%\antspawn\egress`).
+At logon a pool address may not exist yet, so a failed bind (exit 1, or a crash) is retried by the script itself, 3 times, 60 s apart; exit 2 (bad config) is not retried. The script does not rely on Task Scheduler's restart-on-failure setting, which is unmeasured here for a non-zero exit.
+**Not measured:** `-Apply`, registration without elevation, a run against real pool switches (row 39).
+
 ## Logging
 
 Every refused `CONNECT` is one line to a file the runner accounts cannot read: time, group, target host and port, reason (`not-listed`, `bad-method`, `bad-port`), guest address. Never
