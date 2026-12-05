@@ -12,7 +12,7 @@
 
 .PARAMETER Config     The adapter configuration (TOML), absolute path.
 .PARAMETER RunScript  scripts\egress-run.ps1, absolute path. Default: beside this script.
-.PARAMETER Exe        spawn-egress.exe passed through to the run script (its default is C:\Program Filesntspawn).
+.PARAMETER Exe        spawn-egress.exe passed through to the run script (its default is C:\Program Files\antspawn).
 #>
 [CmdletBinding()]
 param(
