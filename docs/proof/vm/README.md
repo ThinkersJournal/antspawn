@@ -30,7 +30,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Projects\antspawn\scr
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Projects\antspawn\scripts\adapter-task.ps1 -Config C:\Projects\antspawn\docs\proof\vm\adapter.toml -Undo -Apply
 ```
 
-Dry-run output (2026-11-24, config path `C:\Projectsntspawn\docs\proofmdapter.toml`): `register AntSpawnAdapter for TUF-LAPTOP\cires, mode=DRY RUN (nothing is changed)`, action `powershell.exe -NoProfile -ExecutionPolicy Bypass -File ...dapter-run.ps1 -Config ...`, trigger at logon, interactive/limited/no stored password, restart 3 times 1 minute apart.
+Dry-run output (2026-11-24, config path `C:\Projects\antspawn\docs\proof\vm\adapter.toml`): `register AntSpawnAdapter for TUF-LAPTOP\cires, mode=DRY RUN (nothing is changed)`, action `powershell.exe -NoProfile -ExecutionPolicy Bypass -File ...\adapter-run.ps1 -Config ...`, trigger at logon, interactive/limited/no stored password, restart 3 times 1 minute apart.
 
 `spawn adapter --check` on this config, read 2026-11-24 from the `work-5` build: org and group lines ok; guest credential decrypts as this user; key loads (1674 bytes, PEM header); effective egress list 8 hosts; `vm host: ... sha256 pinned ... switch antspawn-sw1`; **one problem, as expected: `egress listener 10.77.1.1:3128 is down`** (no pool switch, no proxy yet). Exit 1. The pinned hash is `sha256sum` of `core-vendor-base.vhdx` computed 2026-11-24 (`4e6f8f78...6c0b`); the file's own record elsewhere is not cross-checked.
 
