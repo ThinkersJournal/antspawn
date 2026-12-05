@@ -389,6 +389,21 @@ fn print_tick(t: &TickReport) {
     }
 }
 
+/// Remove the runner VMs, disks and password blobs an adapter that died left behind. A leftover that cannot be removed stops the
+/// start: its name would collide with a new VM's.
+fn sweep_vm_orphans(vm: &super::vm_host_config::VmHostFile) -> Result<(), String> {
+    let secrets =
+        super::guest_secret::default_dir().ok_or("guest secret: LOCALAPPDATA is not set")?;
+    let host = super::vm_backend::ScriptHost {
+        runner: crate::hyperv::PowerShell,
+        cfg: vm.host(secrets),
+    };
+    for name in host.sweep_orphans()? {
+        eprintln!("spawn adapter: removed an orphaned runner VM or its files: {name}");
+    }
+    Ok(())
+}
+
 /// Run the adapter. `once`: one poll, then wait for the runner it started (if any) and return.
 /// `Ok(true)`: clean. `Ok(false)`: `--once` ended badly (reasons printed to stderr; exit code 3).
 pub fn run(
@@ -401,7 +416,14 @@ pub fn run(
     load_egress(config, &cfg)?; // an unapproved egress entry stops the start, as `--check` reports it
     let vm = load_vm_host(config, &cfg)?;
     // one adapter at a time: the lock sits beside the status file and is held until this process ends
-    let _lock = status.map(super::status::Lock::acquire).transpose()?;
+    let lock = status.map(super::status::Lock::acquire).transpose()?;
+    // only the lock holder may sweep: without it, a runner VM seen here could be another adapter's live one
+    if lock.is_some()
+        && let Some(vm) = vm.as_ref()
+    {
+        sweep_vm_orphans(vm)?;
+    }
+    let _lock = lock;
     let groups: Vec<String> = cfg.groups.iter().map(|g| g.name.clone()).collect();
     let dispatch = router(&cfg, vm.as_ref())?;
     let keys = key_provider(&cfg.key_path, pem_key).map_err(|e| e.to_string())?;

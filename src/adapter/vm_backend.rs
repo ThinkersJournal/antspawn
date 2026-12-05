@@ -45,6 +45,18 @@ pub trait VmHost: Send + Sync + 'static {
     fn destroy(&self, vm: &str) -> Result<(), String>;
 }
 
+/// Is `name` one this backend makes (`antspawn-run-<group>-<n>`)? The sweep removes nothing else: not a broker VM, not a pilot VM.
+fn runner_vm_name(name: &str) -> bool {
+    valid_vm_id(name)
+        && name
+            .strip_prefix(VM_PREFIX)
+            .and_then(|r| r.strip_prefix("run-"))
+            .and_then(|r| r.rsplit_once('-'))
+            .is_some_and(|(g, n)| {
+                !g.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+            })
+}
+
 /// One runner per VM.
 pub struct VmBackend<H: VmHost> {
     pub host: H,
@@ -199,6 +211,45 @@ impl<R: Runner + Send + Sync + 'static> ScriptHost<R> {
             vmdir = quote(&self.cfg.vm_dir)?,
             cpus = self.cfg.vcpus,
         ))
+    }
+
+    /// Every name that a runner VM may have left behind, one per line: VMs, differencing disks (a create that failed before
+    /// `New-VM` leaves only the disk) and password blobs. Reads only; [`ScriptHost::sweep_orphans`] decides what goes.
+    pub fn script_leftovers(&self) -> Result<String, String> {
+        let vmdir = quote(&self.cfg.vm_dir)?;
+        let secrets = quote(&self.cfg.secret_dir.display().to_string())?;
+        Ok(format!(
+            "$ErrorActionPreference='Stop'\n\
+             Get-VM | ForEach-Object {{ $_.Name }}\n\
+             foreach ($p in @(@({vmdir}, '.vhdx'), @({secrets}, '.cred'))) {{\n\
+             \x20 if (Test-Path -LiteralPath $p[0]) {{ Get-ChildItem -LiteralPath $p[0] -File -Force | Where-Object {{ $_.Extension -eq $p[1] }} | ForEach-Object {{ $_.BaseName }} }}\n\
+             }}\n"
+        ))
+    }
+
+    /// Destroy every runner VM (and stray disk or blob) an earlier adapter left. Only safe while no other adapter on this host has a
+    /// runner up, so the caller must hold the adapter's single-instance lock. Returns the names removed; every one is tried, and any
+    /// failure is an error.
+    pub fn sweep_orphans(&self) -> Result<Vec<String>, String> {
+        let out = self.runner.run(&self.script_leftovers()?)?;
+        let names: std::collections::BTreeSet<&str> = out
+            .lines()
+            .map(str::trim)
+            .filter(|n| runner_vm_name(n))
+            .collect();
+        let mut removed = Vec::new();
+        let mut failed = Vec::new();
+        for n in names {
+            match self.destroy(n) {
+                Ok(()) => removed.push(n.to_string()),
+                Err(e) => failed.push(format!("{n}: {e}")),
+            }
+        }
+        if failed.is_empty() {
+            Ok(removed)
+        } else {
+            Err(format!("could not remove orphans: {}", failed.join("; ")))
+        }
     }
 
     pub fn script_start(&self, vm: &str) -> Result<String, String> {
@@ -922,6 +973,76 @@ mod tests {
         let mut want = vec![me.trim(), "S-1-5-18"];
         want.sort_unstable();
         assert_eq!(got, want, "ACL after the script: {acl}");
+    }
+
+    // ---- the orphan sweep ----
+
+    /// Answers the listing with `listing`; fails the destroy of any script naming `stuck`.
+    struct Lister {
+        listing: &'static str,
+        stuck: Option<&'static str>,
+        ran: Mutex<Vec<String>>,
+    }
+    impl Runner for Lister {
+        fn run(&self, script: &str) -> Result<String, String> {
+            self.ran.lock().unwrap().push(script.to_string());
+            if script.contains("ForEach-Object { $_.Name }") {
+                return Ok(self.listing.into());
+            }
+            match self.stuck {
+                Some(n) if script.contains(n) => Err("locked".into()),
+                _ => Ok(String::new()),
+            }
+        }
+    }
+    fn lister(listing: &'static str, stuck: Option<&'static str>) -> ScriptHost<Lister> {
+        ScriptHost {
+            runner: Lister {
+                listing,
+                stuck,
+                ran: Mutex::new(Vec::new()),
+            },
+            cfg: host().cfg,
+        }
+    }
+
+    #[test]
+    fn the_sweep_removes_each_runner_leftover_once_and_nothing_else() {
+        let h = lister(
+            "my-laptop-vm\r\nantspawn-run-g-0\r\nantspawn-j1\nantspawn-pilot\nantspawn-run-g-x\nantspawn-run-0\nantspawn-run-a-b-12\nantspawn-run-g-0\ncore-vendor-base\n",
+            None,
+        );
+        assert_eq!(
+            h.sweep_orphans().unwrap(),
+            ["antspawn-run-a-b-12", "antspawn-run-g-0"]
+        );
+        let ran = h.runner.ran.lock().unwrap();
+        assert_eq!(ran.len(), 3, "one listing and one destroy per name");
+        for other in [
+            "my-laptop-vm",
+            "antspawn-j1",
+            "antspawn-pilot",
+            "core-vendor",
+        ] {
+            assert!(!ran[1..].iter().any(|s| s.contains(other)), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_leftover_that_will_not_go_is_an_error_and_the_rest_are_still_tried() {
+        let h = lister(
+            "antspawn-run-g-0\nantspawn-run-g-1\n",
+            Some("antspawn-run-g-0"),
+        );
+        let e = h.sweep_orphans().unwrap_err();
+        assert!(e.contains("antspawn-run-g-0: locked"), "{e}");
+        assert_eq!(h.runner.ran.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn every_name_the_backend_makes_is_one_the_sweep_recognises() {
+        let (b, _) = backend(Fake::default());
+        assert!(runner_vm_name(&b.vm_name(&group()).unwrap()));
     }
 
     // ---- the JIT transport ----

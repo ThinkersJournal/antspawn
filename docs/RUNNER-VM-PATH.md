@@ -31,7 +31,7 @@ takes one job, exits -> the broker destroys the VM. One VM per job, ephemeral by
    environment. Needs host Hyper-V Administrator (the broker has it) and a guest credential (the per-VM password). **Unmeasured as the broker account**; if it fails, the fallback is the existing
    one-shot listener over the switch (`spawn-jit-shim --listen`, `ListenerTransport` with the guest's static address instead of `wsb ip`). PS Direct is preferred: no listener, no network path for the secret.
 6. Runner registers through the proxy, runs one job, exits; the broker sees the runner exit (PS Direct or VM heartbeat).
-7. `Stop-VM -TurnOff`, `Remove-VM`, delete the child and seed; a sweep by name prefix removes orphans; the VM's lifetime is capped; the broker ends a VM when its requester disconnects (the broker design's connection-owned lifetime).
+7. `Stop-VM -TurnOff`, `Remove-VM`, delete the child and seed; a sweep by name prefix removes orphans (built: at adapter start, only when `--status-file` gives the single-instance lock, names `antspawn-run-<group>-<n>` only, from VMs, disks and password blobs; a leftover that cannot be removed stops the start. Two adapters with different status files on one host are not protected against); the VM's lifetime is capped; the broker ends a VM when its requester disconnects (the broker design's connection-owned lifetime).
 
 ## First boot without cloud-init (Windows)
 
