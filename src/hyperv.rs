@@ -408,6 +408,16 @@ mod tests {
         assert!(quote("").is_err());
     }
 
+    /// PowerShell also ends a single-quoted literal at these four; here they are refused outright.
+    #[test]
+    fn quote_and_vm_id_refuse_the_typographic_quote_characters() {
+        for n in [0x2018_u32, 0x2019, 0x201a, 0x201b] {
+            let c = char::from_u32(n).unwrap();
+            assert!(quote(&format!("a{c}b")).is_err(), "U+{n:04X}");
+            assert!(!valid_vm_id(&format!("antspawn-a{c}b")), "U+{n:04X}");
+        }
+    }
+
     #[test]
     fn create_script_uses_resolved_values() {
         let s = hv("").script_create(&spec()).unwrap();
