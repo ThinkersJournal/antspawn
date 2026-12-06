@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.145 — egress proxy can run as a scheduled task
+
+`scripts/adapter-task.ps1 -Task Egress` registers `AntSpawnEgress`, which runs the new `scripts/egress-run.ps1` (`spawn-egress` per `adapter.toml`; a failed bind is retried 3 times, a config error is not). Dry run by default; `-Apply` was not run. Also restores Windows paths that had become control bytes in two docs and one script comment, with a test that refuses them.
+
 ## 0.0.144 — Security: project paths stay data in deny_script_run
 
 - Security: `deny_script_run` built a PowerShell string literal from the project path; a path containing U+2018, U+2019, U+201A or U+201B ended the literal and ran the rest as the project owner; fixed.
