@@ -527,3 +527,10 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **Run:** full `cargo test`, then `cargo test --test windows_sandbox unsigned_exes_start -- --nocapture`, on the laptop.
 - **Results:** full file 4 passed, 1 failed; the rerun failed the same test's raw-`wsb` control: `start1=0 start2=0 start3=0` (expected the second start blocked). The branch does not change the sandbox code. Same symptom as 2026-10-29. The launcher passes of that test did not run, and the claim "the guest blocks unsigned exes" stays withdrawn (row 9).
 - **Not measured:** the guest's policy state, CodeIntegrity events, guest build, or why it differs from the last passing run.
+
+## 2026-12-06: row 26 step 2, the SAC test asserts the guest state, not a block (ref: `work-14` on 36c4586; run as `cires`, interactive; host Windows 10.0.26300, wsb package 0.8.114.0, latest hotfixes KB5137006 and KB5132057 of 2026-11-21)
+
+- **Red first:** the old test on unmodified 36c4586 failed its raw-`wsb` control, `start1=0 start2=0 start3=0` (one run).
+- **Rewritten test, one run, green (142 s):** the control VM (no switch-off) read `VerifiedAndReputablePolicyState = 0x2` and started the unsigned exe 3/3; each of 3 launcher VMs went `0x2` to `0x0` (`tries=1`) and started it 3/3; the host snapshot was identical before and after.
+- **Mutation, one run:** writing 0 inside the control VM before the read fails the test at the control assertion (`0x0`).
+- **Not measured, not claimed:** that the switch-off is needed. The "guest blocks unsigned exes" claim stays withdrawn (row 9). Event 3096, the guest build and the other four tests of the file were not run.
