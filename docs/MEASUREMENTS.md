@@ -521,3 +521,9 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **Run:** `egress_listen = ["10.77.1.1:3128", "10.77.2.1:3128", "10.77.3.1:3128", "10.77.4.1:3128"]` on the `antspawn-vm` group (`docs/proof/vm/adapter.toml` otherwise); `spawn-egress --config` bound all four (non-elevated bind to the pool switch addresses worked), then `spawn adapter --check`, then `curl -x http://10.77.N.1:3128 -I` for `https://api.github.com/` and `https://example.com/` on slots 1 and 2.
 - **Results:** `--check` printed `slot 1` to `slot 4`, each `egress listener 10.77.N.1:3128 answers 403 to a name on no list`. Slots 1 and 2: `api.github.com` got `200 Connection Established`, `example.com` got `403 Forbidden`.
 - **Not measured:** anything from a guest (other ports, UDP 53, another slot's address, the forwarding-on control: row 44 needs a VM on a pool switch, row 40); the 3128-only firewall rules were read back by the PM, not exercised by traffic; the deny log directory was not inspected. One run on one day.
+
+## 2026-12-05: raw-guest SAC control does not block again (ref: `work-13` on 65be5d2)
+
+- **Run:** full `cargo test`, then `cargo test --test windows_sandbox unsigned_exes_start -- --nocapture`, on the laptop.
+- **Results:** full file 4 passed, 1 failed; the rerun failed the same test's raw-`wsb` control: `start1=0 start2=0 start3=0` (expected the second start blocked). The branch does not change the sandbox code. Same symptom as 2026-10-29. The launcher passes of that test did not run, and the claim "the guest blocks unsigned exes" stays withdrawn (row 9).
+- **Not measured:** the guest's policy state, CodeIntegrity events, guest build, or why it differs from the last passing run.

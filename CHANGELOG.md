@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.146 — the adapter removes orphaned runner VMs at start
+
+`spawn adapter --status-file` now destroys runner VMs, differencing disks and password blobs that an earlier adapter left (names `antspawn-run-<group>-<n>` only), after it takes the single-instance lock and before it starts. One that cannot be removed stops the start. Tested with a fake runner; the listing script ran once on this host against a planted disk file; removal of a real orphan VM is not measured.
+
+`configurant` moves from 0.8.14 to 0.9.0. Its breaking change is in the PersistAnt types and TLS default; `persistant` is not in this lockfile.
+
 ## 0.0.145 — egress proxy can run as a scheduled task
 
 `scripts/adapter-task.ps1 -Task Egress` registers `AntSpawnEgress`, which runs the new `scripts/egress-run.ps1` (`spawn-egress` per `adapter.toml`; a failed bind is retried 3 times, a config error is not). Dry run by default; `-Apply` was not run. Also restores Windows paths that had become control bytes in two docs and one script comment, with a test that refuses them.
