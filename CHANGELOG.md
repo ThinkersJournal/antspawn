@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.147 — test fix
+
+The Windows Sandbox Smart App Control test was red: its raw-guest control expected an unsigned exe to be blocked, and
+current guest images (evaluation state) do not block it. Renamed to `guest_sac_is_switched_off_in_three_consecutive_sandboxes_and_host_policy_is_untouched`;
+it now asserts the control guest reads state 1 or 2 and every launcher guest goes to 0, and claims nothing about blocking
+(ROADMAP row 26). Run on the laptop: green; writing 0 in the control makes it fail.
+
 ## 0.0.146 — the adapter removes orphaned runner VMs at start
 
 `spawn adapter --status-file` now destroys runner VMs, differencing disks and password blobs that an earlier adapter left (names `antspawn-run-<group>-<n>` only), after it takes the single-instance lock and before it starts. One that cannot be removed stops the start. Tested with a fake runner; the listing script ran once on this host against a planted disk file; removal of a real orphan VM is not measured.
