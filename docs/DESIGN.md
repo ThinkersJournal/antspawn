@@ -74,7 +74,10 @@ recording `[sac-before]` / `[sac-after tries=N]` in the guest `trace.log`.
   private, and a unit test counts the uses. `tests/windows_sandbox.rs` compares the host's state before and after a full
   run: the `VerifiedAndReputablePolicyState` value and the name and SHA-256 of every file in
   `CodeIntegrity\CiPolicies\Active` (`CiTool --list-policies` needs elevation on the host, which nothing here uses).
-- The control for the test is a raw `wsb` VM with no switch-off, where the unsigned exe's second start exits 1073751882.
+- The test (`guest_sac_is_switched_off_...`, rewritten 2026-12-06, ROADMAP row 26) asserts the state, not a block: a raw
+  `wsb` VM with no switch-off must read `VerifiedAndReputablePolicyState` 1 or 2 (the control), and every launcher VM must
+  go from 1 or 2 to 0x0. It prints the control's start codes and asserts nothing about them. On 2026-10-24 and 2026-11-07
+  the control's second start exited 1073751882; on 2026-10-29, 2026-12-05 and 2026-12-06 it started.
 
 ### JIT config transport into the sandbox (board 322, CireSnave 2026-10-30, "A: one-shot listener in the sandbox")
 

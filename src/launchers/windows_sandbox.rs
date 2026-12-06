@@ -525,7 +525,8 @@ fn job_script(spec: &JobSpec) -> Result<String, LaunchError> {
 /// Switches Smart App Control off INSIDE the guest, as its first act (board 260, PM ruling A,
 /// 2026-10-24). The Windows Sandbox image enforces `VerifiedAndReputableDesktop`, which blocks the
 /// GitHub runner's unsigned binaries (`Runner.Listener.dll`: 0x800711C7) and any unsigned exe after
-/// its first start. The VM is disposable and the hypervisor, not Smart App Control, is what keeps a
+/// its first start (as measured 2026-10-24; later guest images read 2, evaluation, and did not
+/// block: MEASUREMENTS, ROADMAP row 26). The VM is disposable and the hypervisor, not Smart App Control, is what keeps a
 /// job off the host. These commands must never run on the host: this text exists only in the `job.cmd`
 /// that `job_script` writes into the mapped `in` folder and `wsb exec` runs in the guest; every
 /// host-side use of the script builder passes no prelude (`job_script_in`), and a test counts the uses.
