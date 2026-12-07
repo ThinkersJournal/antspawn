@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.148 — configurant 0.10.0
+
+Bring `configurant` current, 0.9.0 to 0.10.0. The breaking change is in its persistant 0.21.0 MySQL/MariaDB batch lock (old and new versions do not share it), a path antspawn does not use. Verified: `cargo clippy --all-targets`, `cargo test --lib` (356 passed), SPDX gate.
+
 ## 0.0.147 — test fix
 
 The Windows Sandbox Smart App Control test was red: its raw-guest control expected an unsigned exe to be blocked, and
