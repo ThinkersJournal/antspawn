@@ -349,9 +349,7 @@ fn main() -> ExitCode {
             println!("matrix/launchers.tsv is up to date");
             ExitCode::SUCCESS
         } else {
-            eprintln!(
-                "matrix/launchers.tsv differs from the generated matrix: {report:#?}\n{text}"
-            );
+            eprintln!("matrix/launchers.tsv differs from the generated matrix:\n{report}\n{text}");
             ExitCode::FAILURE
         }
     } else {
