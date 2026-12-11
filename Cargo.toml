@@ -1,6 +1,6 @@
 [package]
 name = "antspawn"
-version = "0.0.149"
+version = "0.0.150"
 edition = "2024"
 rust-version = "1.95"
 description = "A sandboxed job runner: one clean environment per job, only what the job declares, outputs collected, environment destroyed. Launchers are certified by tests, never asserted."
@@ -32,11 +32,11 @@ path = "src/bin/spawn-runner.rs"
 
 [dependencies]
 base64 = "0.23.1"
-capant = "0.1.19"
+capant = "0.1.20"
 clap = { version = "4.6.10", features = ["derive"] }
-configurant = "0.11.0"
+configurant = "0.11.3"
 ring = "0.17.14"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
 toml = "1.2.3"
