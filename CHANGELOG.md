@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.151 — documentation
+
+`docs/SESSION-PLAN.md` now states the `opened` line that `spawn session --root` writes first, which agent-loop depends on. Documentation only; checked against `src/main.rs`.
+
 ## 0.0.150 — dependency updates; matrix check prints its report readably
 
 - `serde` 1.0.229 (yanked) to 1.0.230; `capant` 0.1.20, `configurant` 0.11.3, and the lockfile's transitive

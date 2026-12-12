@@ -53,6 +53,11 @@ probe shows deny beats the grant (B1); a path denylist in the policy filter (B2)
 
 Order: S1-S5, then P1-P3 and W0-W3 interleaved (they are independent), then W4-W5, P4 last (waits on the paste).
 
+### The `opened` line (`spawn session --root`); agent-loop depends on it
+
+With `--root`, the first line on stdout, written and flushed before any request is read, is `{"op":"opened","workspace":"copy"|"bind","root":"<the --root path>"}`.
+It has no `id`. `workspace` is the mode the session got (`copy` when `--workspace` is not given). A refused open writes no `opened` line. A session without `--root` writes none.
+
 ### `copy` mode on the `spawn session` lines: `changes` and `apply` (agent-loop's ask, 2026-11-12)
 Two ops answered by the CLI itself (the pipe host refuses them; `bind` and plain sessions answer `error`). Output is one JSON line per request, like every other op.
 
