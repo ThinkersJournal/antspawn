@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "antspawn"
-version = "0.0.150"
+version = "0.0.151"
 dependencies = [
  "base64",
  "capant",
