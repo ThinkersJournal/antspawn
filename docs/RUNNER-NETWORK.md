@@ -92,7 +92,3 @@ the ClientHello SNI and refuses a mismatch. Not built, not measured.
 From a guest: `api.github.com` and `index.crates.io` succeed through the proxy; `example.com` through the proxy is refused and logged; a direct connect to a public IP, to the host's other
 ports, to the ICS DNS and over UDP 53 fails; another group's exception host is refused on this group's listener. Known-bad controls: a switch with forwarding enabled (or a Default Switch guest)
 must FAIL the direct-connect test; an allowlist missing a host must refuse it. Recorded in `docs/MEASUREMENTS.md` with date and ref.
-
-## Also open: patents
-
-ROADMAP row 20: a wider patent search must precede any publish; this design (a per-job filtering egress for ephemeral CI runners) is added to the sweep's list of ideas.
