@@ -534,3 +534,10 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **Rewritten test, one run, green (142 s):** the control VM (no switch-off) read `VerifiedAndReputablePolicyState = 0x2` and started the unsigned exe 3/3; each of 3 launcher VMs went `0x2` to `0x0` (`tries=1`) and started it 3/3; the host snapshot was identical before and after.
 - **Mutation, one run:** writing 0 inside the control VM before the read fails the test at the control assertion (`0x0`).
 - **Not measured, not claimed:** that the switch-off is needed. The "guest blocks unsigned exes" claim stays withdrawn (row 9). Event 3096, the guest build and the other four tests of the file were not run.
+
+## 2026-12-14: host GPU in Windows Sandbox, ROADMAP row 18 (host Windows 10.0.26300, wsb 0.8.114.0, RTX 4070 Laptop; run as `cires`)
+
+- **Before #143 (ref: 0.0.152 and the fix branch):** a guest with `<vGPU>Enable</vGPU>` ran `nvidia-smi` and a 16 MiB CUDA round trip as SYSTEM; `<vGPU>Disable</vGPU>` showed no video controller and no driver store; `<VGpu>Disable</VGpu>`, the spelling antspawn wrote, behaved like Enable. The same probe on the host passes (control). The new test was red with the old spelling and green with the fix.
+- **After the fix (ref: main `da1599da`, 0.0.153, debug build):** `cargo test --test windows_sandbox -- --test-threads=1`: 6 passed, 0 failed (153 s), including `only_a_job_that_declares_cuda_reaches_the_host_gpu`.
+- **Matrix (same ref plus this branch):** `cargo run --example matrix` earned every `yes` row of `account` and `windows-sandbox` again. `gpu.cuda` stays `no`: no matrix probe certifies it.
+- **Not measured:** Hyper-V GPU-P (needs elevation); `gpu = "vulkan"`; other hosts.
