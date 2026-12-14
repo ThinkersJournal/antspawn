@@ -245,6 +245,18 @@ pub fn router(
     }
     if cfg.groups.iter().any(|g| g.launcher == "hyperv-vm") {
         let vm = vm.ok_or("a `hyperv-vm` group needs vm-host.toml")?;
+        // the guest is pointed at `proxy`, so every group that boots one must have a listener there (with its own allow list)
+        let proxy = vm.proxy.to_string();
+        if let Some(g) = cfg
+            .groups
+            .iter()
+            .find(|g| g.launcher == "hyperv-vm" && !g.egress_listen.contains(&proxy))
+        {
+            return Err(format!(
+                "group `{}`: vm-host.toml proxy {proxy} is not one of its egress_listen",
+                g.name
+            ));
+        }
         let cred =
             super::guest_secret::default_dir().ok_or("guest secret: LOCALAPPDATA is not set")?;
         let backend = Logged(super::vm_backend::VmBackend::new(
@@ -259,6 +271,7 @@ pub fn router(
             runner: crate::hyperv::PowerShell,
             secret_dir: cred,
             runner_dir: vm.runner_dir.clone(),
+            net: vm.net(),
         };
         r = r.with(
             "hyperv-vm",
@@ -501,6 +514,8 @@ QUJD
     fn cfg(launcher: &str, key: &str) -> AdapterConfig {
         let extra = if launcher == "account" {
             "task = \"antspawn-r1\"\npipe = \"antspawn-r1\"\n"
+        } else if launcher == "hyperv-vm" {
+            "egress_listen = [\"10.77.1.1:3128\"]\n"
         } else {
             ""
         };
@@ -529,10 +544,17 @@ QUJD
 base_sha256 = "4E6F8F78DE851B9DCFB0685BBC5126E9726B63E0B74F3E34F8D8088E39EA6C0B"
 vm_dir = 'C:\vms'
 switch = "s"
+guest_address = "10.77.1.2"
+proxy = "10.77.1.1:3128"
 "#,
         )
         .unwrap();
         assert!(router(&c, Some(&vm)).is_ok());
+        // a proxy the group has no listener on is refused
+        let mut other = vm.clone();
+        other.proxy = "10.77.1.1:3129".parse().unwrap();
+        let e = router(&c, Some(&other)).err().expect("no listener there");
+        assert!(e.contains("egress_listen"), "{e}");
         // and `--check` loads the file only for a group that uses the launcher
         let conf = std::env::temp_dir().join(format!("antspawn-vmh-{}", std::process::id()));
         std::fs::create_dir_all(&conf).unwrap();

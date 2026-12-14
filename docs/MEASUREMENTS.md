@@ -541,3 +541,10 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **After the fix (ref: main `da1599da`, 0.0.153, debug build):** `cargo test --test windows_sandbox -- --test-threads=1`: 6 passed, 0 failed (153 s), including `only_a_job_that_declares_cuda_reaches_the_host_gpu`.
 - **Matrix (same ref plus this branch):** `cargo run --example matrix` earned every `yes` row of `account` and `windows-sandbox` again. `gpu.cuda` stays `no`: no matrix probe certifies it.
 - **Not measured:** Hyper-V GPU-P (needs elevation); `gpu = "vulkan"`; other hosts.
+
+## 2026-12-14: what a runner VM on a pool switch can reach, ROADMAP row 44 (first half; ref: main `7d65f52` plus branch `vm-guest-net`; run as `cires`, not elevated)
+
+- **Run:** `cargo run --example vm_net_probe` on `core-sealed-base.vhdx` (one run): a child VM on `antspawn-sw1`, addressed by the new guest network step (`10.77.1.2/30`, 0 default routes, 0 DNS servers), probed from inside by `scripts/vm-net-probe.ps1`. The VM was destroyed afterwards.
+- **Controls (same functions, the guest's own address):** an own TCP listener read OPEN and, stopped, closed; an own UDP listener answered; ping answered.
+- **Closed:** TCP 443 to `1.1.1.1`, `140.82.112.6`, `8.8.8.8`; UDP 53 to `1.1.1.1`, `8.8.8.8`; a DNS lookup; on the host's slot address `10.77.1.1`, slot 2's `10.77.2.1` and the host's LAN address: TCP 22, 53, 80, 135, 139, 443, 445, 2179, 3128, 3129, 3389, 5357, 5985, 9962, 49664, UDP 53 and ping. The host listens on 135, 139, 2179 and 49664 among these, so those have something to reach.
+- **Not measured:** anything through the proxy (none was running, and no rule yet allows the guest to it: `scripts/egress-firewall.ps1`, elevated, not run); the forwarding-on switch control (elevated); another slot's guest; IPv6; the runner process inheriting the proxy.
