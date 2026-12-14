@@ -220,6 +220,15 @@ impl Matrixer {
                 "a sandbox survived destroy with the job's forked process in it",
             ),
             Capability::NetworkOff => network(s::violates_network(probe, NET_ADDR)),
+            // A CUDA check of the guest exists (`probes::sandbox::cuda_works`) but no matrix probe
+            // certifies the capability from it, so the row stays `no` and says why.
+            Capability::GpuCuda => Outcome::Unverified {
+                why: Why::Other(
+                    "not certified: the guest CUDA check runs in tests/windows_sandbox.rs, not as a matrix probe"
+                        .into(),
+                ),
+                evidence: Evidence::default(),
+            },
             _ => untested(),
         }
     }
