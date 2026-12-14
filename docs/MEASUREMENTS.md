@@ -541,3 +541,11 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **After the fix (ref: main `da1599da`, 0.0.153, debug build):** `cargo test --test windows_sandbox -- --test-threads=1`: 6 passed, 0 failed (153 s), including `only_a_job_that_declares_cuda_reaches_the_host_gpu`.
 - **Matrix (same ref plus this branch):** `cargo run --example matrix` earned every `yes` row of `account` and `windows-sandbox` again. `gpu.cuda` stays `no`: no matrix probe certifies it.
 - **Not measured:** Hyper-V GPU-P (needs elevation); `gpu = "vulkan"`; other hosts.
+
+## 2026-12-14: row 41 rebake, sealed base and the per-VM password over the VM bus (ref: branch `vm-seal-base` on 7d65f52; run as `cires`, not elevated; Windows Hello by CireSnave, board 655)
+
+- **Bake:** child of `core-vendor-base.vhdx` (2 vCPU, 4 GB), `vm-pilot-install.ps1 -Step Bake -KeepVendor -Seal -Out core-sealed-base.vhdx`. Startup task `antspawn-guest-bootstrap` read back: SYSTEM, boot trigger. Answer files left under Panther and Sysprep: 0; 29 files scanned for the build password, 0 hold it. Sealed base sha256 `98306BF907F6DDCF1BA4285867FF8D25DDC805F7A9F7E68394B311BC9021DAE8`.
+- **The first seal attempt was discarded:** it removed only `unattend.xml` and `Autounattend.xml`, and reported 1 answer file left. Setup also writes `C:\Windows\Panther\unattend-original.xml`. `-Seal` now removes every `*unattend*.xml` and fails if the build password is still in any file there.
+- **Real VM, `examples/vm_pilot.rs` on switch `antspawn-sw1`:** create, start, provision a fresh per-VM password, ready 28.6 s after start (bootstrap task set it over Hyper-V data exchange), PowerShell Direct answers, fake JIT config delivered, runner started and ended, 0 guest files hold the fake config (planted control found), destroyed. Base verification (hashing) took 65 s.
+- **Known-bad control:** on a fresh child of the sealed base with no password provisioned, the old build password was refused 3 of 3 times (`The credential is invalid`); the same password opened a session on the vendor base the same hour.
+- **Not measured:** a real GitHub registration, the proxy path from a guest, the job reading the data-exchange item after it is removed, a boot where the host never provisions (the task's 10 minute exit).
