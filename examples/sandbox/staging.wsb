@@ -1,5 +1,5 @@
 <Configuration>
-  <VGpu>Disable</VGpu>
+  <vGPU>Disable</vGPU>
   <Networking>Disable</Networking>
   <ClipboardRedirection>Disable</ClipboardRedirection>
   <PrinterRedirection>Disable</PrinterRedirection>

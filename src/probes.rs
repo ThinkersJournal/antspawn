@@ -552,6 +552,55 @@ pub mod sandbox {
         if errorlevel 1 exit /b 10\r\n\
         exit /b 0\r\n";
 
+    /// Exit 0 = a CUDA memory round trip worked, 10 = there is no CUDA driver or device here, 3 = anything
+    /// else (inconclusive). PowerShell is signed; the driver is the host's, shared by vGPU.
+    pub const CUDA_PROBE_PS1: &str = r#"$ErrorActionPreference = 'Stop'
+if (-not (Test-Path "$env:windir\System32\nvcuda.dll")) { exit 10 }
+try {
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class Cu {
+    const string D = "nvcuda.dll";
+    [DllImport(D)] static extern int cuInit(uint f);
+    [DllImport(D)] static extern int cuDeviceGet(out int d, int i);
+    [DllImport(D)] static extern int cuCtxCreate_v2(out IntPtr c, uint f, int d);
+    [DllImport(D)] static extern int cuMemAlloc_v2(out ulong p, UIntPtr n);
+    [DllImport(D)] static extern int cuMemcpyHtoD_v2(ulong dst, byte[] src, UIntPtr n);
+    [DllImport(D)] static extern int cuMemcpyDtoH_v2(byte[] dst, ulong src, UIntPtr n);
+    public static int Probe() {
+        int d; IntPtr ctx; ulong mem;
+        int rc = cuInit(0);
+        if (rc == 100) return 10;
+        if (rc != 0 || cuDeviceGet(out d, 0) != 0 || cuCtxCreate_v2(out ctx, 0, d) != 0) return 3;
+        var src = new byte[16 * 1024 * 1024]; new Random(7).NextBytes(src); var dst = new byte[src.Length];
+        var len = (UIntPtr)(ulong)src.Length;
+        if (cuMemAlloc_v2(out mem, len) != 0 || cuMemcpyHtoD_v2(mem, src, len) != 0 || cuMemcpyDtoH_v2(dst, mem, len) != 0) return 3;
+        for (int i = 0; i < src.Length; i++) if (src[i] != dst[i]) return 3;
+        return 0;
+    }
+}
+'@
+exit [Cu]::Probe()
+} catch { Write-Output $_.Exception.Message; exit 3 }
+"#;
+
+    /// Runs [`CUDA_PROBE_PS1`] in a sandbox whose job declares `needs` (TOML appended to the spec).
+    pub fn cuda_works(needs: &str) -> bool {
+        let d = scratch("cuda");
+        let dir = d.join("probe");
+        std::fs::create_dir_all(&dir).expect("probe dir");
+        std::fs::write(dir.join("cuda.ps1"), CUDA_PROBE_PS1).expect("stage probe");
+        let s = JobSpec::from_toml(&format!(
+            "[job]\nname = \"cuda\"\ncmd = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\\probe\\cuda.ps1']\n[limits]\ntime_s = 120\n[[mount]]\nhost = '{}'\nguest = 'C:\\probe'\nmode = \"ro\"\n{needs}",
+            dir.display()
+        ))
+        .unwrap();
+        let v = succeeded(&s, &d.join("res"));
+        let _ = std::fs::remove_dir_all(d);
+        v
+    }
+
     /// A folder holding `probe.cmd`, because only folders can be mapped.
     fn staged(d: &Path) -> PathBuf {
         let dir = d.join("probe");

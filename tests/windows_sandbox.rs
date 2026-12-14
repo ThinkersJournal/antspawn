@@ -443,3 +443,22 @@ fn guest_sac_is_switched_off_in_three_consecutive_sandboxes_and_host_policy_is_u
         "the host's code-integrity state changed"
     );
 }
+
+/// Reads the guest, not the config text. The second assertion is the control for the first.
+#[test]
+fn only_a_job_that_declares_cuda_reaches_the_host_gpu() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    if !available() {
+        return;
+    }
+    if !Path::new(r"C:\Windows\System32\nvcuda.dll").exists() {
+        println!("UNVERIFIED: no CUDA driver on this host");
+        return;
+    }
+    use antspawn::probes::sandbox::cuda_works;
+    assert!(!cuda_works(""), "a job with no GPU need ran CUDA");
+    assert!(
+        cuda_works("[needs]\ngpu = \"cuda\"\n"),
+        "control: a job that declares cuda must run it, or the assertion above proves nothing"
+    );
+}

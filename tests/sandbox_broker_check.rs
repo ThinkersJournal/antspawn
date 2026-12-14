@@ -132,7 +132,7 @@ fn the_shipped_templates_are_locked_down() {
     for (name, t) in EXAMPLE_TEMPLATES {
         for must in [
             "<Networking>Disable</Networking>",
-            "<VGpu>Disable</VGpu>",
+            "<vGPU>Disable</vGPU>",
             "<ClipboardRedirection>Disable</ClipboardRedirection>",
             "<ProtectedClient>Enable</ProtectedClient>",
         ] {
