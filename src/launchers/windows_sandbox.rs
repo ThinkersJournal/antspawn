@@ -4,7 +4,8 @@
 //! Windows Sandbox is an optional Windows feature that CireSnave enables once, with elevation;
 //! this launcher never enables it and says so loudly when `WindowsSandbox.exe` is absent.
 //!
-//! Flow: `wsb start` with a configuration (networking and vGPU disabled, mapped folders), `wsb exec`
+//! Flow: `wsb start` with a configuration (networking disabled, vGPU on only for a job that
+//! declares `gpu = "cuda"`, mapped folders), `wsb exec`
 //! of the generated `job.cmd` as System, poll the mapped `out` folder for `exit.code`, then
 //! `wsb stop` and remove the host folders. The job runs through `job.cmd` so no command line goes
 //! through XML. `wsb.exe` is the package's own CLI and starts with package identity; the
@@ -21,7 +22,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::launcher::{Environment, Exit, LaunchError, Launcher};
-use crate::spec::{JobSpec, MountMode};
+use crate::spec::{Gpu, JobSpec, MountMode};
 use crate::streams::Streams;
 
 /// Present when the optional feature is enabled; the launcher checks it and never enables it.
@@ -431,8 +432,10 @@ fn xml(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// The `wsb start` configuration: no network, no vGPU, the `in` folder read-only, `out` writable, plus the
-/// spec's `ro`/`rw` mounts.
+/// The `wsb start` configuration: no network, the `in` folder read-only, `out` writable, plus the spec's
+/// `ro`/`rw` mounts. The host GPU is shared with the guest only when the spec needs CUDA.
+///
+/// Element names are case-sensitive: `vGPU` is spelled as Windows Sandbox documents it.
 pub fn wsb_config(spec: &JobSpec, inp: &Path, out: &Path) -> String {
     let folder = |host: &Path, guest: &str, ro: bool| {
         format!(
@@ -442,6 +445,11 @@ pub fn wsb_config(spec: &JobSpec, inp: &Path, out: &Path) -> String {
             xml(guest)
         )
     };
+    let vgpu = if spec.needs.gpu == Gpu::Cuda {
+        "Enable"
+    } else {
+        "Disable"
+    };
     let mut folders = folder(inp, GUEST_IN, true) + &folder(out, GUEST_OUT, false);
     for m in &spec.mounts {
         if let (MountMode::Ro | MountMode::Rw, Some(host)) = (m.mode, &m.host) {
@@ -449,7 +457,7 @@ pub fn wsb_config(spec: &JobSpec, inp: &Path, out: &Path) -> String {
         }
     }
     format!(
-        "<Configuration>\n  <VGpu>Disable</VGpu>\n  <Networking>Disable</Networking>\n  \
+        "<Configuration>\n  <vGPU>{vgpu}</vGPU>\n  <Networking>Disable</Networking>\n  \
          <ClipboardRedirection>Disable</ClipboardRedirection>\n  \
          <PrinterRedirection>Disable</PrinterRedirection>\n  \
          <AudioInput>Disable</AudioInput>\n  <VideoInput>Disable</VideoInput>\n  \
@@ -639,7 +647,7 @@ mod tests {
         );
         let c = wsb_config(&s, Path::new("C:/h/in"), Path::new("C:/h/out"));
         assert!(c.contains("<Networking>Disable</Networking>"));
-        assert!(c.contains("<VGpu>Disable</VGpu>"));
+        assert!(c.contains("<vGPU>Disable</vGPU>"));
         assert_eq!(
             c.matches("<MappedFolder>").count(),
             3,
@@ -650,6 +658,16 @@ mod tests {
             !c.contains("C:\\tmp"),
             "scratch is guest-only, never mapped"
         );
+    }
+
+    #[test]
+    fn the_gpu_is_shared_only_with_a_job_that_needs_cuda() {
+        let config = |extra| wsb_config(&spec(extra), Path::new("C:/h/in"), Path::new("C:/h/out"));
+        assert!(config("[needs]\ngpu = \"cuda\"\n").contains("<vGPU>Enable</vGPU>"));
+        // `vulkan` is certified nowhere, so it must not turn the GPU on either.
+        for extra in ["", "[needs]\ngpu = \"vulkan\"\n"] {
+            assert!(config(extra).contains("<vGPU>Disable</vGPU>"), "{extra:?}");
+        }
     }
 
     #[test]
@@ -810,7 +828,7 @@ mod tests {
         );
         assert!(c.contains("<Networking>Enable</Networking>"));
         assert!(!c.contains("<Networking>Disable</Networking>"));
-        assert!(c.contains("<VGpu>Disable</VGpu>"));
+        assert!(c.contains("<vGPU>Disable</vGPU>"));
         assert_eq!(c.matches("<MappedFolder>").count(), 3);
         assert!(c.contains(GUEST_RUNNER_SRC) && c.contains("C:/h/runner"));
         // Control: the job config of the same builders still has no network.
