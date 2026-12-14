@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.153 — windows-sandbox configuration fix
+
+`windows-sandbox` and the two sandbox broker templates write the `vGPU` element with the spelling Windows Sandbox documents. A new runner-only test
+(`only_a_job_that_declares_cuda_reaches_the_host_gpu`) reads the guest, not the config text.
+
 ## 0.0.152 — dependency updates and documentation tidy-up
 
 `configurant` 0.11.4 and the lockfile's compatible updates (`aws-lc-rs` 1.20.0, `aws-lc-sys` 0.48.0, `indexmap` 2.15.0,
