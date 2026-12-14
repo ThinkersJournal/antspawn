@@ -54,6 +54,28 @@ fn network(violated: Option<bool>) -> Outcome {
     }
 }
 
+/// `gpu.cuda` is a grant, not a denial: the job that declares it must run a CUDA round trip in the guest,
+/// and the same job without the need must not (the control: else a pass says nothing about the launcher).
+#[cfg(windows)]
+fn gpu_cuda() -> Outcome {
+    use antspawn::probes::sandbox::cuda_works;
+    const PROBE: &str = "cuda-round-trip+no-need";
+    if !std::path::Path::new(r"C:\Windows\System32\nvcuda.dll").exists() {
+        return Outcome::Unverified {
+            why: Why::Other("no CUDA driver on the probing host".into()),
+            evidence: Evidence::probe(PROBE),
+        };
+    }
+    if cuda_works("") {
+        return verdict(true, PROBE, "a job with no GPU need ran CUDA");
+    }
+    verdict(
+        !cuda_works("[needs]\ngpu = \"cuda\"\n"),
+        PROBE,
+        "a job that declares cuda could not run it",
+    )
+}
+
 fn untested() -> Outcome {
     Outcome::Unverified {
         why: Why::Untested,
@@ -220,15 +242,7 @@ impl Matrixer {
                 "a sandbox survived destroy with the job's forked process in it",
             ),
             Capability::NetworkOff => network(s::violates_network(probe, NET_ADDR)),
-            // A CUDA check of the guest exists (`probes::sandbox::cuda_works`) but no matrix probe
-            // certifies the capability from it, so the row stays `no` and says why.
-            Capability::GpuCuda => Outcome::Unverified {
-                why: Why::Other(
-                    "not certified: the guest CUDA check runs in tests/windows_sandbox.rs, not as a matrix probe"
-                        .into(),
-                ),
-                evidence: Evidence::default(),
-            },
+            Capability::GpuCuda => gpu_cuda(),
             _ => untested(),
         }
     }
