@@ -549,3 +549,12 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **After the fix** (Delete denied on each folder between the root and a protected path, that folder only): both renames were denied, the file kept the owner's text, a hard link to it was refused, and `new_protected_paths` was empty. `cargo test --test account_workspace`: 5 passed (`git status` in a bind session included).
 - **Junction:** the account made a junction in the bound tree to an outside folder carrying an explicit deny for it; after `close` that deny was still there (one run before the fix, one after).
 - **Not measured:** a `.git` that is itself a junction or a file, the owner and access list of files the account creates, a launcher that crashes mid-bind (unit-tested with a fake only), more than 50 folders to pin.
+
+## 2026-12-14: `bind` close, links and files the account made, ROADMAP row 28 (ref: main `cd4ebd4`, before and after the fix on this branch; real account `antspawn-run`, run as `cires`, interactive; throwaway trees under the temp folder)
+
+- **Before, ownership:** after `close`, the account rewrote the access list of a file it had made and read it (and the launcher user could then not). Control: the same call on a file it did not make was refused. `icacls /grant` as the account was refused too, which shows nothing: it asks for more than an owner holds.
+- **Before, links:** `icacls /remove:d /T` on a tree holding a junction removed an explicit deny from a file outside the tree. With a junction pointing back into the tree and 2000 files, `close` took 2361 s.
+- **After:** the account's rewrite was refused; `close` over the same 2000 files and junction took 13-21 s; the outside deny stayed (unit test with the Guests group).
+- **A list naming only the account** (`icacls /inheritance:r /grant <account>:F`): `close` failed naming the file and kept the journal entry; the launcher user could delete the file, and reclaim then succeeded.
+- **`.git` as a file:** the account could not write, delete, rename or replace it. **`.git` as a junction:** the bind was refused before any access list changed.
+- **Not measured:** a hard link made by the account to a file outside the tree; a process of the account still running while `close` walks; a tree larger than 2000 files.

@@ -27,7 +27,8 @@ spawn adapter --config FILE   # turn queued GitHub Actions jobs into runners (ne
 set that is applied by hash) or `bind` (the account edits the folder in place, and the grant is removed at close).
 In `bind` mode the account cannot write the protected paths that existed at open (`.git`, `.github`, `CLAUDE.md`
 and the like), nor rename, move or delete the folders that hold them. A protected path it creates is not denied:
-the harness reads those from `new_protected_paths`.
+the harness reads those from `new_protected_paths`. At close, files the account made are taken back to their
+parent's access list without following links; one it locked to itself makes `close` fail by name.
 
 Not yet: the account pool is not wired to the CLI, `spawn adapter`'s run path is unmeasured end to end, and no
 launcher other than the two above exists.
