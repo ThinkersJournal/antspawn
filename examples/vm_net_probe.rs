@@ -124,7 +124,9 @@ fn main() {
             ))
             .map_err(|e| format!("the probe did not run: {e}"))
     })();
-    let destroyed = host.destroy(vm).and(if peer_on { host2.destroy(peer) } else { Ok(()) });
+    let destroyed = host
+        .destroy(vm)
+        .and(if peer_on { host2.destroy(peer) } else { Ok(()) });
     match (&probe, &destroyed) {
         (Ok(out), Ok(())) => print!("{out}"),
         (p, d) => {
