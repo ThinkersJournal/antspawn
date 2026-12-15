@@ -14,6 +14,7 @@
 //! deleted with the VM. Each guest script builds its `PSCredential` from that VM's blob inside the PowerShell process: the password
 //! is never in the script text, an argument, a log or a result.
 
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -136,6 +137,36 @@ impl<H: VmHost> RunnerBackend for VmBackend<H> {
     }
 }
 
+/// The guest's only network: one static address on the pool switch's /30, no gateway, no DNS server, and the egress proxy on the
+/// host's end of that /30 (`docs/RUNNER-NETWORK.md`). The switch has no DHCP, so a guest nobody addressed reaches nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GuestNet {
+    pub address: Ipv4Addr,
+    pub proxy: SocketAddrV4,
+}
+
+impl GuestNet {
+    /// Both ends must be the two different host addresses of one private /30.
+    pub fn check(&self) -> Result<(), String> {
+        let (g, p) = (u32::from(self.address), u32::from(*self.proxy.ip()));
+        let host_address = |a: u32| matches!(a & 3, 1 | 2);
+        if !self.address.is_private() || !self.proxy.ip().is_private() {
+            return Err("guest_address and proxy must be private IPv4 addresses".into());
+        }
+        if g >> 2 != p >> 2 || g == p || !host_address(g) || !host_address(p) {
+            return Err("guest_address and proxy must be the two host addresses of one /30".into());
+        }
+        if self.proxy.port() == 0 {
+            return Err("proxy needs a port".into());
+        }
+        Ok(())
+    }
+
+    fn proxy_url(&self) -> String {
+        format!("http://{}", self.proxy)
+    }
+}
+
 /// Where the base and the VMs live, and what a VM looks like. Set by whoever starts the adapter, never by a job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VmHostConfig {
@@ -147,6 +178,8 @@ pub struct VmHostConfig {
     pub vm_dir: String,
     /// The pool switch's name (Internal, forwarding off).
     pub switch: String,
+    /// The guest's address and proxy on that switch.
+    pub net: GuestNet,
     pub memory_mb: u32,
     pub vcpus: u8,
     /// Folder of the per-VM password blobs (`guest_secret::default_dir`): this user and SYSTEM only.
@@ -266,13 +299,39 @@ impl<R: Runner + Send + Sync + 'static> ScriptHost<R> {
         let n = named(vm)?;
         let pre = crate::adapter::guest_secret::credential_preamble(&self.cfg.secret_dir, vm)?;
         let seal = self.script_seal(vm)?;
+        let net = self.script_network(vm)?;
         Ok(format!(
             "$ErrorActionPreference='Stop'\n{pre}$end = (Get-Date).AddSeconds({secs})\n\
              while ((Get-VMIntegrationService -VMName {n} -Name Heartbeat).PrimaryStatusDescription -ne 'OK') {{\n\
              \x20 if ((Get-Date) -gt $end) {{ throw 'no heartbeat in time' }}\n  Start-Sleep -Seconds 1\n}}\n\
              while ($true) {{\n\
              \x20 try {{ if (Invoke-Command -VMName {n} -Credential $cred -ScriptBlock {{ 'up' }} -ErrorAction Stop) {{ break }} }} catch {{ }}\n\
-             \x20 if ((Get-Date) -gt $end) {{ throw 'the guest did not answer PowerShell Direct in time' }}\n  Start-Sleep -Seconds 2\n}}\n{seal}"
+             \x20 if ((Get-Date) -gt $end) {{ throw 'the guest did not answer PowerShell Direct in time' }}\n  Start-Sleep -Seconds 2\n}}\n{seal}{net}"
+        ))
+    }
+
+    /// Give the guest its static address and the proxy, then read back: that address, no default route, no DNS server. Uses the
+    /// `$cred` the caller's preamble made. This configures the guest, it does not confine it: the switch and the host firewall do.
+    fn script_network(&self, vm: &str) -> Result<String, String> {
+        let n = named(vm)?;
+        self.cfg.net.check()?;
+        let address = quote(&self.cfg.net.address.to_string())?;
+        let url = quote(&self.cfg.net.proxy_url())?;
+        Ok(format!(
+            "Invoke-Command -VMName {n} -Credential $cred -ArgumentList {address},{url} -ScriptBlock {{\n\
+             \x20 param($address, $proxy)\n\
+             \x20 $ErrorActionPreference = 'Stop'\n\
+             \x20 $nic = @(Get-NetAdapter)\n\
+             \x20 if ($nic.Count -ne 1) {{ throw \"the guest has $($nic.Count) network adapters, want 1\" }}\n\
+             \x20 $i = $nic[0].ifIndex\n\
+             \x20 Set-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -Dhcp Disabled\n\
+             \x20 Get-NetIPAddress -InterfaceIndex $i -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false\n\
+             \x20 New-NetIPAddress -InterfaceIndex $i -IPAddress $address -PrefixLength 30 | Out-Null\n\
+             \x20 foreach ($v in 'HTTPS_PROXY', 'HTTP_PROXY') {{ [Environment]::SetEnvironmentVariable($v, $proxy, 'Machine') }}\n\
+             \x20 if (-not (Get-NetIPAddress -InterfaceIndex $i -IPAddress $address -ErrorAction SilentlyContinue)) {{ throw 'the guest address did not take' }}\n\
+             \x20 if (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue) {{ throw 'the guest has a default route' }}\n\
+             \x20 if (@((Get-DnsClientServerAddress -InterfaceIndex $i -AddressFamily IPv4).ServerAddresses).Count -ne 0) {{ throw 'the guest has a DNS server' }}\n\
+             }}\n"
         ))
     }
 
@@ -413,6 +472,8 @@ pub struct VmTransport<R: Runner + Send + Sync + 'static> {
     pub secret_dir: std::path::PathBuf,
     /// The runner folder in the guest (the image's `C:\runner`, holding `run.cmd`).
     pub runner_dir: String,
+    /// The guest's proxy, set in the runner's environment (the session that starts it may predate the machine-wide value).
+    pub net: GuestNet,
 }
 
 /// A JIT config is about 4 KiB; the same limits as `spawn-jit-shim`: non-empty, at most 64 KiB, base64 characters only.
@@ -429,17 +490,21 @@ impl<R: Runner + Send + Sync + 'static> VmTransport<R> {
         let n = named(vm)?;
         let pre = crate::adapter::guest_secret::credential_preamble(&self.secret_dir, vm)?;
         let dir = quote(&self.runner_dir)?;
+        self.net.check()?;
+        let url = quote(&self.net.proxy_url())?;
         Ok(format!(
             "$ErrorActionPreference='Stop'\n{pre}$j = [Console]::In.ReadToEnd().Trim()\n\
              if (-not $j) {{ throw 'no JIT config on stdin' }}\n\
              try {{\n\
-             \x20 Invoke-Command -VMName {n} -Credential $cred -ArgumentList $j,{dir} -ScriptBlock {{\n\
-             \x20   param($j, $dir)\n\
+             \x20 Invoke-Command -VMName {n} -Credential $cred -ArgumentList $j,{dir},{url} -ScriptBlock {{\n\
+             \x20   param($j, $dir, $proxy)\n\
              \x20   $psi = New-Object System.Diagnostics.ProcessStartInfo 'cmd.exe'\n\
              \x20   $psi.Arguments = '/c run.cmd'\n\
              \x20   $psi.WorkingDirectory = $dir\n\
              \x20   $psi.UseShellExecute = $false\n\
              \x20   $psi.EnvironmentVariables['ACTIONS_RUNNER_INPUT_JITCONFIG'] = $j\n\
+             \x20   $psi.EnvironmentVariables['HTTPS_PROXY'] = $proxy\n\
+             \x20   $psi.EnvironmentVariables['HTTP_PROXY'] = $proxy\n\
              \x20   $j = $null\n\
              \x20   $p = [System.Diagnostics.Process]::Start($psi)\n\
              \x20   $psi = $null\n\
@@ -679,6 +744,49 @@ mod tests {
         }
     }
 
+    fn net() -> GuestNet {
+        GuestNet {
+            address: "10.77.1.2".parse().unwrap(),
+            proxy: "10.77.1.1:3128".parse().unwrap(),
+        }
+    }
+
+    #[test]
+    fn ready_addresses_the_guest_and_reads_it_back() {
+        let s = host().script_ready("antspawn-run-g-0", 60).unwrap();
+        for want in [
+            "-ArgumentList '10.77.1.2','http://10.77.1.1:3128'",
+            "-PrefixLength 30",
+            "the guest has a default route",
+            "the guest has a DNS server",
+        ] {
+            assert!(s.contains(want), "{want}: {s}");
+        }
+        assert!(!s.contains("DefaultGateway"), "{s}");
+    }
+
+    #[test]
+    fn a_guest_net_that_is_not_one_private_slash_30_is_refused() {
+        for (address, proxy) in [
+            ("10.77.1.2", "10.77.2.1:3128"),
+            ("10.77.1.1", "10.77.1.1:3128"),
+            ("10.77.1.0", "10.77.1.1:3128"),
+            ("10.77.1.2", "10.77.1.1:0"),
+            ("8.8.8.10", "8.8.8.9:3128"),
+        ] {
+            let mut h = host();
+            h.cfg.net = GuestNet {
+                address: address.parse().unwrap(),
+                proxy: proxy.parse().unwrap(),
+            };
+            assert!(
+                h.script_ready("antspawn-run-g-0", 60).is_err(),
+                "{address} {proxy} was accepted"
+            );
+        }
+        net().check().expect("control: the good pair is accepted");
+    }
+
     fn host() -> ScriptHost<Rec> {
         ScriptHost {
             runner: Rec(Mutex::new(Vec::new())),
@@ -687,6 +795,7 @@ mod tests {
                 base_sha256: "ab".repeat(32),
                 vm_dir: r"C:\ProgramData\antspawn-vms".into(),
                 switch: "antspawn-pool-1".into(),
+                net: net(),
                 memory_mb: 4096,
                 vcpus: 2,
                 secret_dir: std::path::PathBuf::from(r"C:\Users\x\AppData\Local\antspawn\guests"),
@@ -1074,6 +1183,7 @@ mod tests {
             },
             secret_dir: std::path::PathBuf::from(r"C:\Users\x\AppData\Local\antspawn\guests"),
             runner_dir: r"C:\runner".into(),
+            net: net(),
         }
     }
 
@@ -1093,6 +1203,8 @@ mod tests {
         assert!(
             script.contains("[Console]::In.ReadToEnd()")
                 && script.contains("EnvironmentVariables['ACTIONS_RUNNER_INPUT_JITCONFIG']")
+                && script.contains("EnvironmentVariables['HTTPS_PROXY'] = $proxy")
+                && script.contains("'http://10.77.1.1:3128'")
                 && script.contains("$j = $null"),
             "{script}"
         );

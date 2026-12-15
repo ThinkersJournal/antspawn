@@ -146,7 +146,7 @@ switch ($Step) {
                 "EditionID: $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').EditionID)"
                 "Build: $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber).$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR)"
                 # setup copies the answer file (with the password) here: remove it
-                Remove-Item C:\Windows\Panther\unattend.xml, C:\Windows\Panther\Autounattend.xml, C:\Windows\Panther\UnattendGC\* -Force -ErrorAction SilentlyContinue
+                Remove-Item C:\Windows\Panther\unattend*.xml, C:\Windows\Panther\Autounattend.xml, C:\Windows\Panther\UnattendGC\* -Force -ErrorAction SilentlyContinue
                 $v = Get-Volume -DriveLetter C
                 'C: used {0:N2} GB of {1:N1} GB' -f (($v.Size - $v.SizeRemaining) / 1GB), ($v.Size / 1GB)
             }

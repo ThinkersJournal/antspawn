@@ -542,6 +542,39 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **Matrix (same ref plus this branch):** `cargo run --example matrix` earned every `yes` row of `account` and `windows-sandbox` again. `gpu.cuda` stays `no`: no matrix probe certifies it.
 - **Not measured:** Hyper-V GPU-P (needs elevation); `gpu = "vulkan"`; other hosts.
 
+## 2026-12-14: `gpu.cuda` matrix probe, ROADMAP row 18 (branch `gpu-cuda-probe` on main `7d65f52`, debug build; same host as above; run as `cires`)
+
+- `cargo test --test windows_sandbox -- --test-threads=1`: 6 passed, 0 failed (150 s).
+- `cargo run --example matrix`: `gpu.cuda` on `windows-sandbox` earned `yes` (`probe=cuda-round-trip+no-need`: the no-need job ran no CUDA, the
+  `gpu = "cuda"` job completed the round trip); every earlier `yes` row of `account` and `windows-sandbox` was earned again.
+- `spawn run --launcher windows-sandbox`, `where nvcuda.dll`: with `require = ["gpu.cuda"]` exit 0, path found; with no need exit 1, not found.
+  This shows the DLL is present or absent, not a CUDA run.
+- **Not measured:** a mutated launcher (vGPU always on) against the new matrix probe itself (the same `cuda_works` control did go red against the
+  pre-#143 spelling in `only_a_job_that_declares_cuda_reaches_the_host_gpu`); `nvidia-smi` by name did not resolve in a job; other hosts and GPUs.
+
+## 2026-12-14: row 41 rebake, sealed base and the per-VM password over the VM bus (ref: branch `vm-seal-base` on 7d65f52; run as `cires`, not elevated; Windows Hello by CireSnave, board 655)
+
+- **Bake:** child of `core-vendor-base.vhdx` (2 vCPU, 4 GB), `vm-pilot-install.ps1 -Step Bake -KeepVendor -Seal -Out core-sealed-base.vhdx`. Startup task `antspawn-guest-bootstrap` read back: SYSTEM, boot trigger. Answer files left under Panther and Sysprep: 0; 29 files scanned for the build password, 0 hold it. Sealed base sha256 `98306BF907F6DDCF1BA4285867FF8D25DDC805F7A9F7E68394B311BC9021DAE8`.
+- **The first seal attempt was discarded:** it removed only `unattend.xml` and `Autounattend.xml`, and reported 1 answer file left. Setup also writes `C:\Windows\Panther\unattend-original.xml`. `-Seal` now removes every `*unattend*.xml` and fails if the build password is still in any file there.
+- **Real VM, `examples/vm_pilot.rs` on switch `antspawn-sw1`:** create, start, provision a fresh per-VM password, ready 28.6 s after start (bootstrap task set it over Hyper-V data exchange), PowerShell Direct answers, fake JIT config delivered, runner started and ended, 0 guest files hold the fake config (planted control found), destroyed. Base verification (hashing) took 65 s.
+- **Known-bad control:** on a fresh child of the sealed base with no password provisioned, the old build password was refused 3 of 3 times (`The credential is invalid`); the same password opened a session on the vendor base the same hour.
+- **Not measured:** a real GitHub registration, the proxy path from a guest, the job reading the data-exchange item after it is removed, a boot where the host never provisions (the task's 10 minute exit).
+
+## 2026-12-14: what a runner VM on a pool switch can reach, ROADMAP row 44 (first half; ref: main `7d65f52` plus branch `vm-guest-net`; run as `cires`, not elevated)
+
+- **Run:** `cargo run --example vm_net_probe` on `core-sealed-base.vhdx` (one run): a child VM on `antspawn-sw1`, addressed by the new guest network step (`10.77.1.2/30`, 0 default routes, 0 DNS servers), probed from inside by `scripts/vm-net-probe.ps1`. The VM was destroyed afterwards.
+- **Controls (same functions, the guest's own address):** an own TCP listener read OPEN and, stopped, closed; an own UDP listener answered; ping answered.
+- **Closed:** TCP 443 to `1.1.1.1`, `140.82.112.6`, `8.8.8.8`; UDP 53 to `1.1.1.1`, `8.8.8.8`; a DNS lookup; on the host's slot address `10.77.1.1`, slot 2's `10.77.2.1` and the host's LAN address: TCP 22, 53, 80, 135, 139, 443, 445, 2179, 3128, 3129, 3389, 5357, 5985, 9962, 49664, UDP 53 and ping. The host listens on 135, 139, 2179 and 49664 among these, so those have something to reach.
+- **Not measured:** anything through the proxy (none was running, and no rule yet allows the guest to it: `scripts/egress-firewall.ps1`, elevated, not run); the forwarding-on switch control (elevated); another slot's guest; IPv6; the runner process inheriting the proxy.
+
+## 2026-12-15: row 9 re-run, the raw guest blocks the unsigned exe again (ref: branch `vm-seal-base` `f200fe2` on main `7d65f52`; run as `cires`; host Windows 10.0.26300.10253 with KB5143899 (2026-12-12), KB5137299 (12-09) and KB5135565 (12-08), wsb package 0.8.114.0)
+
+- **Run:** `cargo test --test windows_sandbox guest_sac_is_switched_off -- --nocapture`, three times in a row; 3 of 3 passed.
+- **Raw-`wsb` control (no switch-off), all three runs:** guest `VerifiedAndReputablePolicyState` = `0x1` (enforce) and the unsigned exe was refused on every start, the first included (`start1=start2=start3=1073751882`).
+- **Through the launcher, all three runs:** each of 3 VMs went `0x2` to `0x0` and started the exe 3/3; the host snapshot check passed.
+- **Differs from before:** 2026-11-07 let the first start through; 2026-12-05 and 12-06 blocked none. Not established: which update or image change did it.
+- **Not measured:** CodeIntegrity events, the guest build, the other five tests of the file. One box, one boot, one afternoon, so the "guest blocks unsigned exes" claim stays withdrawn (row 9): it has flipped twice.
+
 ## 2026-12-15: `bind` mode, moving a protected path aside and a junction out of the tree (ref: main `7d65f52`, before and after the fix on this branch; real account `antspawn-run`, run as `cires`, interactive; throwaway trees under the temp folder)
 
 - **Before the fix:** `ren pkg\deep deep-old` and `ren pkg pkg-old` both succeeded, the account then wrote its own `pkg\deep\CLAUDE.md`, and `new_protected_paths` named only the moved original (`pkg-old/deep-old/CLAUDE.md`). The deny on a protected path does not stop its parent folder being renamed.
@@ -558,3 +591,17 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **A list naming only the account** (`icacls /inheritance:r /grant <account>:F`): `close` failed naming the file and kept the journal entry; the launcher user could delete the file, and reclaim then succeeded.
 - **`.git` as a file:** the account could not write, delete, rename or replace it. **`.git` as a junction:** the bind was refused before any access list changed.
 - **Not measured:** a hard link made by the account to a file outside the tree; a process of the account still running while `close` walks; a tree larger than 2000 files.
+
+## 2026-12-14: a runner VM through the egress proxy, ROADMAP row 44 (second half; ref: branch `vm-seal-base` on main `0c89ef5`'s predecessor `cd4ebd4`; installed `spawn-egress.exe` sha256 `593f426f...`, firewall rules of board 658; run as `cires`, not elevated)
+
+- **Run:** `vm_net_probe` on `core-sealed-base.vhdx`, `spawn-egress --config docs/proof/vm/adapter.toml` listening on `10.77.1.1:3128`. The VM was destroyed afterwards.
+- **Proxy:** CONNECT `api.github.com:443` answered `200`; CONNECT `example.com:443` answered `403`, and the proxy's log holds `deny ... host=example.com reason=not-listed peer=10.77.1.2`.
+- **Host:** on `10.77.1.1` only TCP 3128 was open of the probed ports; nothing on slot 2's address or the LAN address. Direct TCP 443, UDP 53 and a DNS lookup failed, with the same positive controls as above.
+- **Three earlier runs the same evening failed** with "the guest did not answer PowerShell Direct in time" (300 s), two while the host was busy with builds and one after. The cause is **not known**; the run that passed differed only in recording the last PowerShell Direct error.
+- **Not measured:** bytes through the tunnel (the CONNECT was closed with 0 bytes each way); the runner process using the proxy; a real GitHub registration; the forwarding-on switch control (elevated); another slot's guest; IPv6.
+
+## 2026-12-14: a hard link to another tree's protected file, ROADMAP row 28 (ref: main `0c89ef5`; real account `antspawn-run`, run as `cires`; throwaway trees under the temp folder)
+
+- **Refused:** from a bound tree, `mklink /H` to the protected `CLAUDE.md` of a second tree holding a grant was "Access is denied", and the deny was still there after the first tree's `close`. Control: a link to a file the account had just made worked.
+- **Also seen:** a second bound session cannot open while one runs: the account runner hosts one session at a time.
+- **Not measured:** a process of the account still running while `close` walks.

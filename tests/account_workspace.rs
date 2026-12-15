@@ -428,3 +428,63 @@ fn bind_on_the_real_account_keeps_nothing_it_made_after_close() {
     assert!(out(&o).contains("refused"), "{}", out(&o));
     assert!(owner_reads.unwrap().contains("made"));
 }
+
+/// The account may not hard-link another bound tree's protected file into its own: closing its bind
+/// would then remove that file's deny. Control: the same link to a file it made itself works.
+#[test]
+fn bind_on_the_real_account_cannot_hard_link_another_trees_protected_file() {
+    let Some(acct) = ready() else { return };
+    let (a, b) = (tree("linka"), tree("linkb"));
+    fs::write(b.join("CLAUDE.md"), "owner").unwrap();
+    let jdir =
+        std::env::temp_dir().join(format!("antspawn-acctws-ljournal-{}", std::process::id()));
+    let journal = Journal::new(jdir.clone());
+    let bind = |root: &PathBuf| {
+        open_bound(
+            &acct,
+            root,
+            Policy::default(),
+            &journal,
+            Box::new(Icacls),
+            &pid_alive,
+        )
+        .expect("bind")
+    };
+    // The runner hosts one session at a time, so the other tree gets its grant with no session.
+    let who = acct.bind_principal().expect("account name");
+    let other = antspawn::bind::BindGrant::open(
+        &b,
+        &who,
+        &Policy::default(),
+        &journal,
+        Box::new(Icacls),
+        &pid_alive,
+    )
+    .expect("grant on the other tree");
+    let mut ws = bind(&a);
+    let control = run(
+        &mut ws,
+        "echo x> mine.txt && mklink /H mine2.txt mine.txt 2>&1",
+    );
+    let link = run(
+        &mut ws,
+        &format!("mklink /H stolen {} 2>&1", b.join("CLAUDE.md").display()),
+    );
+    println!("control {:?} {}", control.exit, out(&control).trim());
+    println!("link {:?} {}", link.exit, out(&link).trim());
+    let made = a.join("stolen").exists();
+    Box::new(ws).close().unwrap();
+    let after = std::process::Command::new("icacls.exe")
+        .arg(b.join("CLAUDE.md"))
+        .output()
+        .unwrap();
+    let after = String::from_utf8_lossy(&after.stdout).into_owned();
+    println!("{after}");
+    other.revoke().unwrap();
+    let _ = fs::remove_dir_all(&a);
+    let _ = fs::remove_dir_all(&b);
+    let _ = fs::remove_dir_all(&jdir);
+    assert_eq!(control.exit, Exit::Code(0), "control: {}", out(&control));
+    assert!(!made, "the link was made");
+    assert!(after.contains("antspawn-run"), "the deny is gone: {after}");
+}

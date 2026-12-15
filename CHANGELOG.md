@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 — **BREAKING**: `vm-host.toml` needs `guest_address` and `proxy`; sealed VM base; `windows-sandbox` certified for `gpu.cuda`
+
+- **A runner VM now gets a network.** The pool switch has no DHCP and nothing addressed the guest, so it could not have reached the proxy. After boot the adapter sets the static address, no gateway, no DNS, and the proxy variables, and reads them back; the runner process gets the proxy too. `proxy` must be one of the group's `egress_listen`. In the library, `VmHostConfig` and `VmTransport` gain a `net` field.
+- **`scripts/egress-firewall.ps1`** (elevated, dry run by default) installs `spawn-egress.exe` and allows the pool switches to reach it on the proxy port.
+- **Measured:** from a guest on `antspawn-sw1`, direct TCP and UDP, DNS and host ports were closed, with positive controls (`docs/MEASUREMENTS.md`). Through the proxy, the listed host connected and an unlisted one was refused; no data was carried.
+- **The VM base is sealed: no kept guest password.** `vm-pilot-install.ps1 -Step Bake` has a `-Seal` switch (ROADMAP row 41): it installs `guest-bootstrap.ps1` as a SYSTEM startup task, removes every unattended-setup answer file (failing if the build password is still in one), and gives Administrator a random password nobody keeps. `vm-core-build.ps1` removes every `unattend*.xml` too. Rebaked as `core-sealed-base.vhdx`; `vm_pilot` provisioned a per-VM password over the VM bus on a real VM and the old build password was refused (`docs/MEASUREMENTS.md`, 2026-12-14).
+- **`windows-sandbox` is certified for `gpu.cuda`.** The matrix now probes `gpu.cuda` in Windows Sandbox: a job that declares it must complete a CUDA memory round trip in the guest, and the same job without the need must not. Both held, so the row is `yes`. A job with `require = ["gpu.cuda"]` and no `gpu = "cuda"` now gets the vGPU too: before, it would have selected this launcher and run without the GPU. Measured on one Windows host with one NVIDIA GPU (`docs/MEASUREMENTS.md`).
+
 ## 0.2.0 — **Security fix** (`bind` mode): `close` no longer follows junctions, and takes back what the account made
 
 - **`close` (and crash reclaim) followed junctions made in the bound tree.** It removed the account's entries with `icacls /T`, which walks through a junction: a job could strip the account's allow and deny entries below the link's target, outside the project, and a junction to its own tree made `close` practically never end. Removal is now one walk that follows no link. Affected: `bind` mode up to and including 0.1.0.

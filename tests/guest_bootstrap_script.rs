@@ -98,3 +98,44 @@ fn control_a_bootstrap_that_leaks_is_refused() {
         problem(&good.replace("Set-LocalUser -Name 'Administrator' -Password $ss", "")).is_err()
     );
 }
+
+/// The bake's `-Seal` step, as text: the task is registered and the answer files are gone before the password changes, the
+/// password change is the last thing done in the guest, and the build password is never written to the output.
+fn seal_problem(src: &str) -> Result<(), String> {
+    let c = code(src);
+    let at = |needle: &str| {
+        c.find(needle)
+            .ok_or_else(|| format!("`{needle}` is missing"))
+    };
+    let last = at("Set-LocalUser -Name 'Administrator' -Password $ss")?;
+    for before in [
+        "Register-ScheduledTask -TaskName 'antspawn-guest-bootstrap'",
+        "-Filter *unattend*.xml",
+        "the build password is still in",
+    ] {
+        if at(before)? > last {
+            return Err(format!("`{before}` comes after the password change"));
+        }
+    }
+    if c.lines()
+        .any(|l| l.starts_with("\"") && l.contains("$build"))
+    {
+        return Err("a line prints the build password".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn the_seal_changes_the_password_last_and_prints_nothing_secret() {
+    seal_problem(&read("scripts/vm-pilot-install.ps1")).unwrap();
+}
+
+#[test]
+fn control_a_seal_in_the_wrong_order_or_that_prints_is_refused() {
+    let good = read("scripts/vm-pilot-install.ps1");
+    let change = "Set-LocalUser -Name 'Administrator' -Password $ss";
+    assert_eq!(good.matches(change).count(), 1);
+    let early = format!("{change}\n{}", good.replace(change, ""));
+    assert!(seal_problem(&early).is_err());
+    assert!(seal_problem(&format!("{good}\n\"$build\"\n")).is_err());
+}

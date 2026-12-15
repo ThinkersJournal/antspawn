@@ -16,7 +16,8 @@ param(
     [string]$Src = '',
     [string]$Work = 'C:\vmimages\pilot',
     [string]$Out = 'core-tools-base.vhdx',
-    [switch]$KeepVendor   # Bake: keep C:\AOCL-Windows, C:\IntelMPI, C:\oneapi and C:\docs (board 487 ruling A, 2026-11-21)
+    [switch]$KeepVendor,  # Bake: keep C:\AOCL-Windows, C:\IntelMPI, C:\oneapi and C:\docs (board 487 ruling A, 2026-11-21)
+    [switch]$Seal         # Bake: install guest-bootstrap.ps1 as a SYSTEM startup task, then give Administrator a password nobody keeps
 )
 $ErrorActionPreference = 'Stop'
 $Tar = Join-Path (Join-Path $env:windir 'System32') 'tar.exe'
@@ -236,6 +237,56 @@ switch ($Step) {
         try {
             # tidy what must not be baked: build output, cargo home, stage, installers, the vendor AOCL/Intel copies (their licences are unread), the guest-only WinTrust tweak
             Invoke-Command -Session $s -ArgumentList ([bool]$KeepVendor) -ScriptBlock { param($k) $v = Get-Volume -DriveLetter C; 'C: used before tidy {0:N2} GB' -f (($v.Size - $v.SizeRemaining) / 1GB); $rm = @('C:\target', 'C:\cargo-home', 'C:\stage', 'C:\inst', 'C:\aocl-src'); if (-not $k) { $rm += 'C:\AOCL-Windows', 'C:\oneapi', 'C:\IntelMPI', 'C:\docs' }; Remove-Item $rm -Recurse -Force -ErrorAction SilentlyContinue; Get-ChildItem Cert:\LocalMachine\CA | Where-Object Thumbprint -eq 'D30F05F637E605239C0070D1EA9860D434AC2A94' | Remove-Item; Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\WinTrust\Trust Providers\Software Publishing' -Name State -ErrorAction SilentlyContinue; $v = Get-Volume -DriveLetter C; 'C: used after tidy {0:N2} GB' -f (($v.Size - $v.SizeRemaining) / 1GB); Optimize-Volume -DriveLetter C -ReTrim | Out-Null }
+            if ($Seal) {
+                # ROADMAP row 41 (PM ruling 2026-11-26): no long-lived guest credential in the base
+                $boot = Join-Path $PSScriptRoot 'guest-bootstrap.ps1'
+                $want = (Get-FileHash -Algorithm SHA256 -LiteralPath $boot).Hash
+                Invoke-Command -Session $s -ScriptBlock { New-Item -ItemType Directory -Force (Join-Path $env:ProgramFiles 'antspawn') | Out-Null }
+                Copy-Item -ToSession $s -Path $boot -Destination 'C:\Program Files\antspawn\guest-bootstrap.ps1' -Force
+                Invoke-Command -Session $s -ArgumentList $want, $env:ANTSPAWN_PILOT_PW -ScriptBlock {
+                    param($want, $build)
+                    $ErrorActionPreference = 'Stop'
+                    $dir = Join-Path $env:ProgramFiles 'antspawn'
+                    $file = Join-Path $dir 'guest-bootstrap.ps1'
+                    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne $want) { throw 'the guest copy of guest-bootstrap.ps1 differs from the host copy' }
+                    # SYSTEM runs this file: nobody but SYSTEM, Administrators and TrustedInstaller may change it
+                    $write = [Security.AccessControl.FileSystemRights]'WriteData, AppendData, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
+                    foreach ($path in $dir, $file) {
+                        $open = @((Get-Acl -LiteralPath $path).Access | Where-Object { $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band $write) -and $_.IdentityReference.Value -notmatch 'SYSTEM$|Administrators$|TrustedInstaller$|CREATOR OWNER$' })
+                        if ($open.Count) { throw "$path is writable by $(($open | ForEach-Object { $_.IdentityReference.Value }) -join ', ')" }
+                    }
+                    $a = New-ScheduledTaskAction -Execute (Join-Path $env:windir 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$file`""
+                    $t = New-ScheduledTaskTrigger -AtStartup
+                    $p = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+                    $o = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
+                    Register-ScheduledTask -TaskName 'antspawn-guest-bootstrap' -Action $a -Trigger $t -Principal $p -Settings $o -Force | Out-Null
+                    $back = Get-ScheduledTask -TaskName 'antspawn-guest-bootstrap'
+                    "startup task: state $($back.State), user $($back.Principal.UserId), trigger $($back.Triggers[0].CimClass.CimClassName)"
+                    # Setup keeps copies under several names (measured 2026-12-14: unattend-original.xml holds the password in plain text)
+                    $places = 'C:\Windows\Panther', 'C:\Windows\System32\Sysprep'
+                    Get-ChildItem $places -Recurse -Force -File -Filter *unattend*.xml -ErrorAction SilentlyContinue | Remove-Item -Force
+                    Remove-Item C:\Windows\Panther\UnattendGC\* -Force -Recurse -ErrorAction SilentlyContinue
+                    $left = @(Get-ChildItem $places -Recurse -Force -File -Filter *unattend*.xml -ErrorAction SilentlyContinue)
+                    if ($left.Count) { throw "answer files left: $($left.FullName -join ', ')" }
+                    $forms = $build, [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($build + 'AdministratorPassword')), [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($build + 'Password'))
+                    $files = @(Get-ChildItem $places -Recurse -Force -File -ErrorAction SilentlyContinue)
+                    $holds = @($files | Where-Object { $text = Get-Content -LiteralPath $_.FullName -Raw -ErrorAction SilentlyContinue; $text -and @($forms | Where-Object { $text.Contains($_) }).Count })
+                    if ($holds.Count) { throw "the build password is still in: $($holds.FullName -join ', ')" }
+                    "answer files left: 0; files scanned for the build password: $($files.Count), holding it: 0"
+                    Optimize-Volume -DriveLetter C -ReTrim | Out-Null
+                    $w = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+                    "stored autologon password present: $([bool]$w.DefaultPassword)"
+                    # LAST: a password made here, held only long enough to set it
+                    $b = New-Object byte[] 32
+                    $rng = [Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($b); $rng.Dispose()
+                    $ss = New-Object System.Security.SecureString
+                    foreach ($c in ('Aa1-' + [Convert]::ToBase64String($b)).ToCharArray()) { $ss.AppendChar($c) }
+                    [Array]::Clear($b, 0, $b.Length)
+                    Set-LocalUser -Name 'Administrator' -Password $ss
+                    $ss.Dispose()
+                    'Administrator password replaced with one nobody keeps'
+                }
+            }
         } finally { Remove-PSSession $s }
         Stop-VM -Name $VmName -Force
         Remove-VM -Name $VmName -Force

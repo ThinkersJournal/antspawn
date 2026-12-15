@@ -16,6 +16,7 @@ takes one job, exits -> the broker destroys the VM. One VM per job, ephemeral by
   non-elevated Hyper-V Administrator (`New-VMSwitch`, 7.3 s), forwarding is Disabled by default and `Get-NetNat` lists nothing; setting the host address on the vEthernet is elevated (setup, CireSnave's).
   `antspawn-v0-sw` (10.77.0.1/30) already exists from V0.
 * **The proxy is the only reachable address:** the host's `.1`, port per group (`RUNNER-NETWORK.md`). Host Windows Firewall inbound rules on that interface block everything else (elevated setup).
+* **The guest's address:** the switch has no DHCP, so after boot the host sets `guest_address` (`vm-host.toml`) on the guest's one adapter, with no gateway and no DNS server, points `HTTPS_PROXY`/`HTTP_PROXY` at `proxy`, and reads it back. The proxy also needs an inbound Allow rule: `scripts/egress-firewall.ps1`.
 * **DNS only via the proxy:** the guest has no DNS server configured; it names the proxy by IP literal and passes host names in `CONNECT`.
 * A guest on one switch cannot reach another guest: no shared L2, no route. (Whether the host forwards between its vEthernets: forwarding Disabled, measured on the Default Switch and WSL switch.)
 

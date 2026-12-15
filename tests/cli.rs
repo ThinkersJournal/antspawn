@@ -33,7 +33,7 @@ fn run_refuses_the_uncertified_naive_launcher() {
 #[test]
 fn run_without_a_launcher_says_none_is_certified_for_an_unmet_need() {
     // `account` is certified for the default needs now, so ask for something no launcher has.
-    let spec = spec_file("auto", "[needs]\nrequire = [\"gpu.cuda\"]\n");
+    let spec = spec_file("auto", "[needs]\nrequire = [\"gpu.vulkan\"]\n");
     let out = Command::new(env!("CARGO_BIN_EXE_spawn"))
         .args(["run", spec.to_str().unwrap()])
         .output()
@@ -72,7 +72,7 @@ fn run_with_results(
 
 #[test]
 fn a_refusal_exits_125_and_says_refused_in_spawn_result_json() {
-    let (code, _, doc) = run_with_results("refuse", "[needs]\nrequire = [\"gpu.cuda\"]\n", &[]);
+    let (code, _, doc) = run_with_results("refuse", "[needs]\nrequire = [\"gpu.vulkan\"]\n", &[]);
     assert_eq!(code, Some(125));
     assert_eq!(doc["status"], "refused");
     assert!(doc["exit_code"].is_null());

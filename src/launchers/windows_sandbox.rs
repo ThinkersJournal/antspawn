@@ -21,8 +21,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use crate::Capability;
 use crate::launcher::{Environment, Exit, LaunchError, Launcher};
-use crate::spec::{Gpu, JobSpec, MountMode};
+use crate::spec::{JobSpec, MountMode};
 use crate::streams::Streams;
 
 /// Present when the optional feature is enabled; the launcher checks it and never enables it.
@@ -445,7 +446,8 @@ pub fn wsb_config(spec: &JobSpec, inp: &Path, out: &Path) -> String {
             xml(guest)
         )
     };
-    let vgpu = if spec.needs.gpu == Gpu::Cuda {
+    // `needs()`, not `needs.gpu`: `require = ["gpu.cuda"]` selects this launcher too and must get the GPU.
+    let vgpu = if spec.needs().capabilities.contains(&Capability::GpuCuda) {
         "Enable"
     } else {
         "Disable"
@@ -663,7 +665,12 @@ mod tests {
     #[test]
     fn the_gpu_is_shared_only_with_a_job_that_needs_cuda() {
         let config = |extra| wsb_config(&spec(extra), Path::new("C:/h/in"), Path::new("C:/h/out"));
-        assert!(config("[needs]\ngpu = \"cuda\"\n").contains("<vGPU>Enable</vGPU>"));
+        for extra in [
+            "[needs]\ngpu = \"cuda\"\n",
+            "[needs]\nrequire = [\"gpu.cuda\"]\n",
+        ] {
+            assert!(config(extra).contains("<vGPU>Enable</vGPU>"), "{extra:?}");
+        }
         // `vulkan` is certified nowhere, so it must not turn the GPU on either.
         for extra in ["", "[needs]\ngpu = \"vulkan\"\n"] {
             assert!(config(extra).contains("<vGPU>Disable</vGPU>"), "{extra:?}");

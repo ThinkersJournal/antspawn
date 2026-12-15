@@ -3,11 +3,12 @@
 //! names the `hyperv-vm` launcher. Set by whoever starts the adapter, never by a job. It holds paths and a hash, no secret: the guest
 //! password is made per VM (`guest_secret`), never here.
 
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::vm_backend::VmHostConfig;
+use super::vm_backend::{GuestNet, VmHostConfig};
 
 fn memory() -> u32 {
     4096
@@ -33,6 +34,10 @@ pub struct VmHostFile {
     pub vm_dir: String,
     /// The pool switch's name.
     pub switch: String,
+    /// The guest's static address on the switch's /30.
+    pub guest_address: Ipv4Addr,
+    /// The egress proxy on the host's end of that /30 (one of the group's `egress_listen`).
+    pub proxy: SocketAddrV4,
     #[serde(default = "memory")]
     pub memory_mb: u32,
     #[serde(default = "vcpus")]
@@ -89,7 +94,15 @@ impl VmHostFile {
         if !(10..=1800).contains(&self.ready_s) {
             return Err("ready_s must be 10..=1800".into());
         }
+        self.net().check()?;
         Ok(())
+    }
+
+    pub fn net(&self) -> GuestNet {
+        GuestNet {
+            address: self.guest_address,
+            proxy: self.proxy,
+        }
     }
 
     /// The host configuration `ScriptHost` takes.
@@ -99,6 +112,7 @@ impl VmHostFile {
             base_sha256: self.base_sha256.clone(),
             vm_dir: self.vm_dir.clone(),
             switch: self.switch.clone(),
+            net: self.net(),
             memory_mb: self.memory_mb,
             vcpus: self.vcpus,
             secret_dir,
@@ -139,6 +153,8 @@ base = 'C:\vmimages\pilot\core-vendor-base.vhdx'
 base_sha256 = "4E6F8F78DE851B9DCFB0685BBC5126E9726B63E0B74F3E34F8D8088E39EA6C0B"
 vm_dir = 'C:\vmimages\pilot-run'
 switch = "antspawn-pool-1"
+guest_address = "10.77.1.2"
+proxy = "10.77.1.1:3128"
 "#;
 
     #[test]
@@ -153,6 +169,7 @@ switch = "antspawn-pool-1"
         for (from, to, what) in [
             ("4E6F8F78", "ZZ", "base_sha256"),
             ("antspawn-pool-1", "", "switch is empty"),
+            ("10.77.1.2", "10.77.2.2", "one /30"),
             (
                 r"C:\vmimages\pilot-run",
                 "rel/dir",
