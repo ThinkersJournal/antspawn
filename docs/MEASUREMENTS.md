@@ -541,3 +541,11 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **After the fix (ref: main `da1599da`, 0.0.153, debug build):** `cargo test --test windows_sandbox -- --test-threads=1`: 6 passed, 0 failed (153 s), including `only_a_job_that_declares_cuda_reaches_the_host_gpu`.
 - **Matrix (same ref plus this branch):** `cargo run --example matrix` earned every `yes` row of `account` and `windows-sandbox` again. `gpu.cuda` stays `no`: no matrix probe certifies it.
 - **Not measured:** Hyper-V GPU-P (needs elevation); `gpu = "vulkan"`; other hosts.
+
+## 2026-12-15: `bind` mode, moving a protected path aside and a junction out of the tree (ref: main `7d65f52`, before and after the fix on this branch; real account `antspawn-run`, run as `cires`, interactive; throwaway trees under the temp folder)
+
+- **Before the fix:** `ren pkg\deep deep-old` and `ren pkg pkg-old` both succeeded, the account then wrote its own `pkg\deep\CLAUDE.md`, and `new_protected_paths` named only the moved original (`pkg-old/deep-old/CLAUDE.md`). The deny on a protected path does not stop its parent folder being renamed.
+- **Held before and after:** `move .git git-old` and `mkdir .git\sub` were denied (a protected folder at the bind root).
+- **After the fix** (Delete denied on each folder between the root and a protected path, that folder only): both renames were denied, the file kept the owner's text, a hard link to it was refused, and `new_protected_paths` was empty. `cargo test --test account_workspace`: 5 passed (`git status` in a bind session included).
+- **Junction:** the account made a junction in the bound tree to an outside folder carrying an explicit deny for it; after `close` that deny was still there (one run before the fix, one after).
+- **Not measured:** a `.git` that is itself a junction or a file, the owner and access list of files the account creates, a launcher that crashes mid-bind (unit-tested with a fake only), more than 50 folders to pin.

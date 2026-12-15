@@ -46,6 +46,9 @@ pub trait Acl {
         }
         Ok(())
     }
+    /// Deny `who` the Delete right on each of `dirs`, on the folder itself only (not inherited), so
+    /// it cannot be renamed or moved away with what it holds.
+    fn deny_delete_many(&self, dirs: &[&Path], who: &str) -> Result<(), String>;
     /// Remove every explicit entry for `who` on `path` and beneath it.
     fn remove(&self, path: &Path, who: &str) -> Result<(), String>;
     /// Whether `who` is still named in `path`'s access list (read back, not assumed).
@@ -81,13 +84,22 @@ impl Acl for Icacls {
     }
 
     fn deny_writes(&self, path: &Path, who: &str, is_dir: bool) -> Result<(), String> {
-        deny_script_run(&[(path, is_dir)], who)
+        deny_script_run(&[Rule::writes(path, is_dir)], who)
     }
 
     /// One powershell per chunk of paths, not per path (measured 2026-11-19: ~0.7 s each).
     fn deny_writes_many(&self, paths: &[(&Path, bool)], who: &str) -> Result<(), String> {
         // A command line tops out near 32k characters; 50 paths stays far below it.
-        for chunk in paths.chunks(50) {
+        let rules: Vec<Rule> = paths.iter().map(|(p, d)| Rule::writes(p, *d)).collect();
+        for chunk in rules.chunks(50) {
+            deny_script_run(chunk, who)?;
+        }
+        Ok(())
+    }
+
+    fn deny_delete_many(&self, dirs: &[&Path], who: &str) -> Result<(), String> {
+        let rules: Vec<Rule> = dirs.iter().map(|p| Rule::pin(p)).collect();
+        for chunk in rules.chunks(50) {
             deny_script_run(chunk, who)?;
         }
         Ok(())
@@ -111,11 +123,40 @@ impl Acl for Icacls {
     }
 }
 
-/// Add the exact-rights deny for every `(path, is_dir)` in ONE powershell, stopping at the first failure.
-fn deny_script_run(paths: &[(&Path, bool)], who: &str) -> Result<(), String> {
+/// One deny entry to add: which path, which exact rights, and whether children inherit it.
+struct Rule<'a> {
+    path: &'a Path,
+    is_dir: bool,
+    rights: &'static str,
+    inherit: bool,
+}
+
+impl<'a> Rule<'a> {
+    /// Every write, on a protected path and everything under it. These are what W0 measured.
+    fn writes(path: &'a Path, is_dir: bool) -> Self {
+        Rule {
+            path,
+            is_dir,
+            rights: "WriteData,AppendData,WriteExtendedAttributes,WriteAttributes,Delete,DeleteSubdirectoriesAndFiles",
+            inherit: is_dir,
+        }
+    }
+
+    /// Delete only, on a folder that holds a protected path: renaming it needs that right.
+    fn pin(path: &'a Path) -> Self {
+        Rule {
+            path,
+            is_dir: true,
+            rights: "Delete",
+            inherit: false,
+        }
+    }
+}
+
+/// Add the exact-rights deny for every rule in ONE powershell, stopping at the first failure.
+fn deny_script_run(rules: &[Rule], who: &str) -> Result<(), String> {
     {
-        // WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete,
-        // DeleteSubdirectoriesAndFiles: what W0 measured. `icacls /deny` with those names still
+        // `icacls /deny` with these rights' names still
         // stored SYNCHRONIZE in the ACE (measured 2026-11-17, ROADMAP row 29: the account could not
         // list `.git`, so `git status` failed), so the rule goes in through `Set-Acl`, which stores
         // exactly the rights named.
@@ -134,20 +175,23 @@ fn deny_script_run(paths: &[(&Path, bool)], who: &str) -> Result<(), String> {
         // .NET calls, not the `Get-Acl`/`Set-Acl` cmdlets: on the GitHub Windows runner the inherited
         // PSModulePath made Windows PowerShell fail to load Microsoft.PowerShell.Security (CI run
         // 44429020557), and the variable is cleared below as well.
-        let mut script = format!(
-            "$ErrorActionPreference='Stop'; $w='{}'; \
-             $rights='WriteData,AppendData,WriteExtendedAttributes,WriteAttributes,Delete,DeleteSubdirectoriesAndFiles'; ",
-            q(who)
-        );
-        for (path, is_dir) in paths {
-            let (kind, flags) = if *is_dir {
-                ("Directory", "ContainerInherit,ObjectInherit")
+        let mut script = format!("$ErrorActionPreference='Stop'; $w='{}'; ", q(who));
+        for Rule {
+            path,
+            is_dir,
+            rights,
+            inherit,
+        } in rules
+        {
+            let kind = if *is_dir { "Directory" } else { "File" };
+            let flags = if *inherit {
+                "ContainerInherit,ObjectInherit"
             } else {
-                ("File", "None")
+                "None"
             };
             script.push_str(&format!(
                 "$p='{}'; $acl=[System.IO.{kind}]::GetAccessControl($p); \
-                 $r=New-Object System.Security.AccessControl.FileSystemAccessRule($w,$rights,'{flags}','None','Deny'); \
+                 $r=New-Object System.Security.AccessControl.FileSystemAccessRule($w,'{rights}','{flags}','None','Deny'); \
                  $acl.AddAccessRule($r); [System.IO.{kind}]::SetAccessControl($p,$acl); ",
                 q(&path.to_string_lossy())
             ));
@@ -199,6 +243,9 @@ pub struct Entry {
     pub root: PathBuf,
     pub who: String,
     pub denied: Vec<PathBuf>,
+    /// Folders between `root` and a denied path, each denied Delete so it cannot be moved aside.
+    #[serde(default)]
+    pub pinned: Vec<PathBuf>,
     /// The launcher process that owns the bind.
     pub pid: u32,
 }
@@ -278,7 +325,7 @@ fn overlaps(a: &Path, b: &Path) -> bool {
 fn undo(e: &Entry, acl: &dyn Acl) -> Result<(), String> {
     // A path the project no longer has holds no entry to remove; the root must still exist.
     let mut paths: Vec<&Path> = vec![e.root.as_path()];
-    paths.extend(e.denied.iter().map(PathBuf::as_path));
+    paths.extend(e.denied.iter().chain(&e.pinned).map(PathBuf::as_path));
     let mut problems = Vec::new();
     for p in &paths {
         if p.exists()
@@ -360,7 +407,7 @@ pub struct BindGrant {
 }
 
 impl BindGrant {
-    /// Deny the protected paths that exist, then grant Modify on `root`.
+    /// Deny the protected paths that exist and pin the folders above them, then grant Modify on `root`.
     pub fn open(
         root: &Path,
         who: &str,
@@ -409,9 +456,11 @@ impl BindGrant {
             .filter_map(|p| p.strip_prefix(root).ok())
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .collect();
+        let pinned = folders_above(root, &denied);
         let entry = Entry {
             root: root.to_path_buf(),
             who: who.to_owned(),
+            pinned,
             denied,
             pid: std::process::id(),
         };
@@ -443,6 +492,8 @@ impl BindGrant {
             .map(|p| (p.as_path(), p.is_dir()))
             .collect();
         self.acl.deny_writes_many(&denied, &self.entry.who)?;
+        let pinned: Vec<&Path> = self.entry.pinned.iter().map(PathBuf::as_path).collect();
+        self.acl.deny_delete_many(&pinned, &self.entry.who)?;
         self.acl.grant_modify(&self.entry.root, &self.entry.who)
     }
 
@@ -486,6 +537,22 @@ impl Drop for BindGrant {
         // On failure the journal entry stays, so `reclaim` retries.
         let _ = self.revoke_inner();
     }
+}
+
+/// Every folder strictly between `root` and one of `paths`, each once. Windows lets a folder be
+/// renamed whatever its children's access lists say, so a deny on `pkg/CLAUDE.md` alone would let the
+/// account move `pkg` aside and write its own `pkg/CLAUDE.md`.
+fn folders_above(root: &Path, paths: &[PathBuf]) -> Vec<PathBuf> {
+    let above: BTreeSet<PathBuf> = paths
+        .iter()
+        .flat_map(|p| {
+            p.ancestors()
+                .skip(1)
+                .take_while(|a| *a != root && a.starts_with(root))
+        })
+        .map(Path::to_path_buf)
+        .collect();
+    above.into_iter().collect()
 }
 
 /// Protected paths under `root` (files and directories), not descending into one. A link anywhere is
@@ -558,6 +625,13 @@ pub(crate) mod tests {
             self.state.borrow_mut().insert(norm(p));
             Ok(())
         }
+        fn deny_delete_many(&self, dirs: &[&Path], _: &str) -> Result<(), String> {
+            for p in dirs {
+                self.log.borrow_mut().push(format!("pin {}", p.display()));
+                self.state.borrow_mut().insert(norm(p));
+            }
+            Ok(())
+        }
         fn remove(&self, p: &Path, _: &str) -> Result<(), String> {
             self.log
                 .borrow_mut()
@@ -618,6 +692,26 @@ pub(crate) mod tests {
         assert_eq!(j.entries().len(), 1, "the journal is written");
         g.revoke().unwrap();
         assert!(j.entries().is_empty(), "revoke clears the journal");
+    }
+
+    #[test]
+    fn folders_holding_a_protected_path_are_pinned_before_the_grant_and_released_after() {
+        let (root, j) = project("pin");
+        fs::create_dir_all(root.join("a/b")).unwrap();
+        fs::write(root.join("a/b/CLAUDE.md"), "x").unwrap();
+        let f = Fake::default();
+        let g = open(&root, &j, &f).unwrap();
+        let pinned = j.entries().remove(0).1.unwrap().pinned;
+        // `sub` holds `sub/.github`; `a` and `a/b` hold the nested file. The root and `src` are not.
+        assert_eq!(
+            pinned,
+            [root.join("a"), root.join("a").join("b"), root.join("sub")]
+        );
+        let log = f.log.borrow().clone();
+        assert!(log.last().unwrap().starts_with("grant "), "{log:?}");
+        assert_eq!(log.iter().filter(|l| l.starts_with("pin ")).count(), 3);
+        g.revoke().unwrap();
+        assert!(f.state.borrow().is_empty(), "{:?}", f.state.borrow());
     }
 
     #[test]
