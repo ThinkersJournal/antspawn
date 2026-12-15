@@ -591,3 +591,11 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **A list naming only the account** (`icacls /inheritance:r /grant <account>:F`): `close` failed naming the file and kept the journal entry; the launcher user could delete the file, and reclaim then succeeded.
 - **`.git` as a file:** the account could not write, delete, rename or replace it. **`.git` as a junction:** the bind was refused before any access list changed.
 - **Not measured:** a hard link made by the account to a file outside the tree; a process of the account still running while `close` walks; a tree larger than 2000 files.
+
+## 2026-12-14: a runner VM through the egress proxy, ROADMAP row 44 (second half; ref: branch `vm-seal-base` on main `0c89ef5`'s predecessor `cd4ebd4`; installed `spawn-egress.exe` sha256 `593f426f...`, firewall rules of board 658; run as `cires`, not elevated)
+
+- **Run:** `vm_net_probe` on `core-sealed-base.vhdx`, `spawn-egress --config docs/proof/vm/adapter.toml` listening on `10.77.1.1:3128`. The VM was destroyed afterwards.
+- **Proxy:** CONNECT `api.github.com:443` answered `200`; CONNECT `example.com:443` answered `403`, and the proxy's log holds `deny ... host=example.com reason=not-listed peer=10.77.1.2`.
+- **Host:** on `10.77.1.1` only TCP 3128 was open of the probed ports; nothing on slot 2's address or the LAN address. Direct TCP 443, UDP 53 and a DNS lookup failed, with the same positive controls as above.
+- **Three earlier runs the same evening failed** with "the guest did not answer PowerShell Direct in time" (300 s), two while the host was busy with builds and one after. The cause is **not known**; the run that passed differed only in recording the last PowerShell Direct error.
+- **Not measured:** bytes through the tunnel (the CONNECT was closed with 0 bytes each way); the runner process using the proxy; a real GitHub registration; the forwarding-on switch control (elevated); another slot's guest; IPv6.
