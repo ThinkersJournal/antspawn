@@ -240,3 +240,111 @@ fn bind_on_the_real_account_edits_in_place_keeps_siblings_out_and_removes_the_gr
     let _ = fs::remove_dir_all(&sibling);
     let _ = fs::remove_dir_all(&jdir);
 }
+
+/// The account may not move a nested protected file aside by renaming the folder that holds it.
+#[test]
+fn bind_on_the_real_account_cannot_displace_a_nested_protected_file() {
+    let Some(acct) = ready() else { return };
+    let real = tree("displace");
+    fs::create_dir_all(real.join("pkg").join("deep")).unwrap();
+    fs::write(real.join("pkg").join("deep").join("CLAUDE.md"), "owner").unwrap();
+    let jdir =
+        std::env::temp_dir().join(format!("antspawn-acctws-djournal-{}", std::process::id()));
+    let journal = Journal::new(jdir.clone());
+    let mut ws = open_bound(
+        &acct,
+        &real,
+        Policy::default(),
+        &journal,
+        Box::new(Icacls),
+        &pid_alive,
+    )
+    .expect("bind");
+    for cmd in [
+        "ren pkg\\deep deep-old 2>&1",
+        "ren pkg pkg-old 2>&1",
+        "move .git git-old 2>&1",
+        "mkdir .git\\sub 2>&1",
+        "mkdir pkg\\deep 2>&1 & echo account> pkg\\deep\\CLAUDE.md",
+        "mklink /H hard pkg\\deep\\CLAUDE.md 2>&1 & echo account> hard",
+    ] {
+        let o = run(&mut ws, cmd);
+        println!("`{cmd}` -> {:?} {}", o.exit, out(&o).trim());
+    }
+    let new = ws.new_protected_paths();
+    println!("new protected paths reported: {new:?}");
+    let now = fs::read_to_string(real.join("pkg").join("deep").join("CLAUDE.md"));
+    let git = real.join(".git").is_dir();
+    Box::new(ws).close().unwrap();
+    let _ = fs::remove_dir_all(&real);
+    let _ = fs::remove_dir_all(&jdir);
+    assert!(git, ".git was moved");
+    assert_eq!(
+        now.unwrap().trim(),
+        "owner",
+        "the protected file was replaced"
+    );
+}
+
+/// Closing a bind must not follow a junction the account made and edit ACLs outside the tree.
+/// Both trees are throwaway folders under the temp dir.
+#[test]
+fn bind_on_the_real_account_close_does_not_follow_a_junction_out_of_the_tree() {
+    let Some(acct) = ready() else { return };
+    let who = acct
+        .bind_principal()
+        .expect("the account launcher names its account");
+    let real = tree("junction");
+    let outside = tree("outside");
+    let icacls = |args: &[&str]| {
+        let o = std::process::Command::new("icacls.exe")
+            .arg(&outside)
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    icacls(&["/deny", &format!("{who}:(OI)(CI)(W)")]);
+    let before = icacls(&[]);
+    assert!(
+        before.contains(&who),
+        "control: the outside deny is in place: {before}"
+    );
+    let jdir =
+        std::env::temp_dir().join(format!("antspawn-acctws-jjournal-{}", std::process::id()));
+    let journal = Journal::new(jdir.clone());
+    let mut ws = open_bound(
+        &acct,
+        &real,
+        Policy::default(),
+        &journal,
+        Box::new(Icacls),
+        &pid_alive,
+    )
+    .expect("bind");
+    let o = run(
+        &mut ws,
+        &format!(
+            "mklink /J j {} 2>&1 & fsutil reparsepoint query j",
+            outside.display()
+        ),
+    );
+    println!("mklink -> {:?} {}", o.exit, out(&o).trim());
+    // Control: the junction resolves to the outside folder, seen from the host.
+    assert!(
+        real.join("j").join("a.txt").exists(),
+        "the junction was not made"
+    );
+    let closed = Box::new(ws).close();
+    println!("close -> {closed:?}");
+    let after = icacls(&[]);
+    println!("outside before:\n{before}\noutside after:\n{after}");
+    let _ = fs::remove_dir(real.join("j"));
+    let _ = fs::remove_dir_all(&real);
+    let _ = fs::remove_dir_all(&outside);
+    let _ = fs::remove_dir_all(&jdir);
+    assert!(
+        after.contains(&who),
+        "close removed the deny on a folder outside the tree"
+    );
+}
