@@ -599,3 +599,9 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **Host:** on `10.77.1.1` only TCP 3128 was open of the probed ports; nothing on slot 2's address or the LAN address. Direct TCP 443, UDP 53 and a DNS lookup failed, with the same positive controls as above.
 - **Three earlier runs the same evening failed** with "the guest did not answer PowerShell Direct in time" (300 s), two while the host was busy with builds and one after. The cause is **not known**; the run that passed differed only in recording the last PowerShell Direct error.
 - **Not measured:** bytes through the tunnel (the CONNECT was closed with 0 bytes each way); the runner process using the proxy; a real GitHub registration; the forwarding-on switch control (elevated); another slot's guest; IPv6.
+
+## 2026-12-14: a hard link to another tree's protected file, ROADMAP row 28 (ref: main `0c89ef5`; real account `antspawn-run`, run as `cires`; throwaway trees under the temp folder)
+
+- **Refused:** from a bound tree, `mklink /H` to the protected `CLAUDE.md` of a second tree holding a grant was "Access is denied", and the deny was still there after the first tree's `close`. Control: a link to a file the account had just made worked.
+- **Also seen:** a second bound session cannot open while one runs: the account runner hosts one session at a time.
+- **Not measured:** a process of the account still running while `close` walks.
