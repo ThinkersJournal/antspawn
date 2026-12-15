@@ -574,3 +574,11 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **Through the launcher, all three runs:** each of 3 VMs went `0x2` to `0x0` and started the exe 3/3; the host snapshot check passed.
 - **Differs from before:** 2026-11-07 let the first start through; 2026-12-05 and 12-06 blocked none. Not established: which update or image change did it.
 - **Not measured:** CodeIntegrity events, the guest build, the other five tests of the file. One box, one boot, one afternoon, so the "guest blocks unsigned exes" claim stays withdrawn (row 9): it has flipped twice.
+
+## 2026-12-15: `bind` mode, moving a protected path aside and a junction out of the tree (ref: main `7d65f52`, before and after the fix on this branch; real account `antspawn-run`, run as `cires`, interactive; throwaway trees under the temp folder)
+
+- **Before the fix:** `ren pkg\deep deep-old` and `ren pkg pkg-old` both succeeded, the account then wrote its own `pkg\deep\CLAUDE.md`, and `new_protected_paths` named only the moved original (`pkg-old/deep-old/CLAUDE.md`). The deny on a protected path does not stop its parent folder being renamed.
+- **Held before and after:** `move .git git-old` and `mkdir .git\sub` were denied (a protected folder at the bind root).
+- **After the fix** (Delete denied on each folder between the root and a protected path, that folder only): both renames were denied, the file kept the owner's text, a hard link to it was refused, and `new_protected_paths` was empty. `cargo test --test account_workspace`: 5 passed (`git status` in a bind session included).
+- **Junction:** the account made a junction in the bound tree to an outside folder carrying an explicit deny for it; after `close` that deny was still there (one run before the fix, one after).
+- **Not measured:** a `.git` that is itself a junction or a file, the owner and access list of files the account creates, a launcher that crashes mid-bind (unit-tested with a fake only), more than 50 folders to pin.
