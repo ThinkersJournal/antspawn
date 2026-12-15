@@ -43,7 +43,7 @@
 
 It drives `wsb.exe` (the Windows Sandbox package's CLI, which starts with package identity; the System32
 `WindowsSandbox.exe <file>.wsb` stub does not, and its client crashes). `wsb start -c <config>` creates the VM
-(network off; vGPU off unless the job declares `gpu = "cuda"`; clipboard/printer/audio/video redirection off, only the declared folders mapped, `in` read-only),
+(network off; vGPU off unless the job needs `gpu.cuda` (`gpu = "cuda"` or `require`); clipboard/printer/audio/video redirection off, only the declared folders mapped, `in` read-only),
 `wsb exec -r System` runs the generated `job.cmd`, `wsb stop --id` ends it. The job therefore runs as SYSTEM inside the
 throwaway VM: `ExistingLogin` needs an interactive guest logon, which a headless start never creates (0x80070520), and
 nothing the job does as SYSTEM outlives the VM or reaches the host except through the writable `out` mapping and the

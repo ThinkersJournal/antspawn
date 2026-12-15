@@ -542,6 +542,16 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **Matrix (same ref plus this branch):** `cargo run --example matrix` earned every `yes` row of `account` and `windows-sandbox` again. `gpu.cuda` stays `no`: no matrix probe certifies it.
 - **Not measured:** Hyper-V GPU-P (needs elevation); `gpu = "vulkan"`; other hosts.
 
+## 2026-12-14: `gpu.cuda` matrix probe, ROADMAP row 18 (branch `gpu-cuda-probe` on main `7d65f52`, debug build; same host as above; run as `cires`)
+
+- `cargo test --test windows_sandbox -- --test-threads=1`: 6 passed, 0 failed (150 s).
+- `cargo run --example matrix`: `gpu.cuda` on `windows-sandbox` earned `yes` (`probe=cuda-round-trip+no-need`: the no-need job ran no CUDA, the
+  `gpu = "cuda"` job completed the round trip); every earlier `yes` row of `account` and `windows-sandbox` was earned again.
+- `spawn run --launcher windows-sandbox`, `where nvcuda.dll`: with `require = ["gpu.cuda"]` exit 0, path found; with no need exit 1, not found.
+  This shows the DLL is present or absent, not a CUDA run.
+- **Not measured:** a mutated launcher (vGPU always on) against the new matrix probe itself (the same `cuda_works` control did go red against the
+  pre-#143 spelling in `only_a_job_that_declares_cuda_reaches_the_host_gpu`); `nvidia-smi` by name did not resolve in a job; other hosts and GPUs.
+
 ## 2026-12-14: row 41 rebake, sealed base and the per-VM password over the VM bus (ref: branch `vm-seal-base` on 7d65f52; run as `cires`, not elevated; Windows Hello by CireSnave, board 655)
 
 - **Bake:** child of `core-vendor-base.vhdx` (2 vCPU, 4 GB), `vm-pilot-install.ps1 -Step Bake -KeepVendor -Seal -Out core-sealed-base.vhdx`. Startup task `antspawn-guest-bootstrap` read back: SYSTEM, boot trigger. Answer files left under Panther and Sysprep: 0; 29 files scanned for the build password, 0 hold it. Sealed base sha256 `98306BF907F6DDCF1BA4285867FF8D25DDC805F7A9F7E68394B311BC9021DAE8`.
