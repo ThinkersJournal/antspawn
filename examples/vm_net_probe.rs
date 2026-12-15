@@ -5,6 +5,12 @@
 //! `cargo run --example vm_net_probe -- <base.vhdx> <base-sha256> <vm_dir> <other host address>...`
 //!
 //! It starts no proxy: start `spawn-egress` first to check the proxy lines, or read them as `proxy unreachable`.
+//!
+//! Forwarding-on control (ROW 44): with `VM_NET_PROBE_GATEWAY=10.77.1.1` set, the guest gets a default route through the host
+//! before the probe, so a host that forwards between its switches would let it reach another slot's address. Run it twice,
+//! forwarding Disabled (every such line must stay `closed`) and, while the owner has enabled it on `antspawn-sw1`, Enabled
+//! (a line against another slot's proxy, e.g. `10.77.2.1:3128` with `spawn-egress` listening there, must turn OPEN: that is
+//! the control seeing the leak). Anything else read from the two runs is not the control.
 
 use std::time::Duration;
 
@@ -61,6 +67,18 @@ fn main() {
         host.wait_ready(vm, Duration::from_secs(300))
             .map_err(|_| "ready or guest network setup failed".to_string())?;
         let pre = guest_secret::credential_preamble(&cred, vm)?;
+        if let Ok(gw) = std::env::var("VM_NET_PROBE_GATEWAY") {
+            let gw: std::net::Ipv4Addr = gw
+                .parse()
+                .map_err(|_| "VM_NET_PROBE_GATEWAY is not an IPv4 address".to_string())?;
+            PowerShell
+                .run(&format!(
+                    "$ErrorActionPreference='Stop'\n{pre}Invoke-Command -VMName '{vm}' -Credential $cred -ScriptBlock {{ param($g) $i = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {{ $_.IPAddress -eq '{}' }}).InterfaceIndex; New-NetRoute -DestinationPrefix '0.0.0.0/0' -NextHop $g -InterfaceIndex $i | Out-Null; Write-Output ('guest default route via ' + $g) }} -ArgumentList '{gw}'\n",
+                    net.address
+                ))
+                .map_err(|e| format!("setting the guest gateway failed: {e}"))
+                .map(|o| print!("{o}"))?;
+        }
         PowerShell
             .run(&format!(
                 "$ErrorActionPreference='Stop'\n{pre}Invoke-Command -VMName '{vm}' -Credential $cred -FilePath {} -ArgumentList '{}',@({})\n",
