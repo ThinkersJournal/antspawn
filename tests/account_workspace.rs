@@ -348,3 +348,83 @@ fn bind_on_the_real_account_close_does_not_follow_a_junction_out_of_the_tree() {
         "close removed the deny on a folder outside the tree"
     );
 }
+
+/// Closing a bind takes back the files the account made: as their owner it could otherwise rewrite
+/// their access list later. Control: in the session the account reads the file it made.
+#[test]
+fn bind_on_the_real_account_keeps_nothing_it_made_after_close() {
+    let Some(acct) = ready() else { return };
+    let real = tree("owned");
+    let jdir =
+        std::env::temp_dir().join(format!("antspawn-acctws-ojournal-{}", std::process::id()));
+    let journal = Journal::new(jdir.clone());
+    let mut ws = open_bound(
+        &acct,
+        &real,
+        Policy::default(),
+        &journal,
+        Box::new(Icacls),
+        &pid_alive,
+    )
+    .expect("bind");
+    let made = run(
+        &mut ws,
+        "mkdir d && echo made> d\\f.txt && mklink /J d\\j . >nul && type d\\f.txt",
+    );
+    assert_eq!(made.exit, Exit::Code(0), "{}", out(&made));
+    assert!(out(&made).contains("made"), "control: {}", out(&made));
+    // A build leaves many files; one of them also carries a list naming only the account.
+    let many = run(
+        &mut ws,
+        "mkdir many && (for /l %i in (1,1,2000) do @echo x> many\\%i) && echo own> own.txt \
+         && icacls own.txt /inheritance:r /grant %USERNAME%:F >nul",
+    );
+    println!(
+        "made 2000 files and a protected list -> {:?} {}",
+        many.exit,
+        out(&many).trim()
+    );
+    let t0 = std::time::Instant::now();
+    let closed = Box::new(ws).close();
+    println!(
+        "close over 2000 account files took {:?}: {closed:?}",
+        t0.elapsed()
+    );
+
+    let f = real.join("d").join("f.txt");
+    let mut s = acct.open_session().unwrap();
+    let script = format!(
+        "$p='{}'; try {{ $s=New-Object Security.AccessControl.FileSecurity; \
+         $me=[Security.Principal.WindowsIdentity]::GetCurrent().User; \
+         $s.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($me,'FullControl','Allow'))); \
+         [IO.File]::SetAccessControl($p,$s); 'REWRITTEN' }} catch {{ 'refused' }}",
+        f.display()
+    );
+    let o = s
+        .exec(&ExecRequest::new([
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &script,
+        ]))
+        .unwrap();
+    s.close().unwrap();
+    let owner_reads = fs::read_to_string(&f);
+    // The file whose list names only the account cannot be taken back: `close` says so, the owner
+    // deletes it, and the kept journal entry is then reclaimed.
+    let deleted = fs::remove_file(real.join("own.txt"));
+    let kept = journal.entries().len();
+    let retried = antspawn::bind::reclaim(&journal, &Icacls, &|_| false);
+    let _ = fs::remove_dir(real.join("d").join("j"));
+    let _ = fs::remove_dir_all(&real);
+    let _ = fs::remove_dir_all(&jdir);
+    let err = closed.expect_err("a list naming only the account must be reported");
+    assert!(err.to_string().contains("own.txt"), "{err}");
+    assert_eq!(many.exit, Exit::Code(0), "control: {}", out(&many));
+    deleted.expect("the owner can delete it");
+    assert_eq!(kept, 1, "the entry was not kept");
+    assert!(retried.iter().all(|(_, r)| r.is_ok()), "{retried:?}");
+    assert!(out(&o).contains("refused"), "{}", out(&o));
+    assert!(owner_reads.unwrap().contains("made"));
+}

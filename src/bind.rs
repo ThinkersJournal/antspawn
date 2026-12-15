@@ -49,7 +49,13 @@ pub trait Acl {
     /// Deny `who` the Delete right on each of `dirs`, on the folder itself only (not inherited), so
     /// it cannot be renamed or moved away with what it holds.
     fn deny_delete_many(&self, dirs: &[&Path], who: &str) -> Result<(), String>;
-    /// Remove every explicit entry for `who` on `path` and beneath it.
+    /// Remove `who`'s explicit entries beneath `root`, and take back every file and folder there
+    /// that `who` owns: an owner may rewrite an access list whatever the list says. Links are never
+    /// followed, so a link made in the tree cannot turn this on anything outside it. An error names
+    /// what could not be done: a file whose list the account cut down to itself cannot be taken
+    /// back without elevation, only deleted, and that is left to the project's owner.
+    fn scrub(&self, root: &Path, who: &str) -> Result<(), String>;
+    /// Remove every explicit entry for `who` on `path` itself.
     fn remove(&self, path: &Path, who: &str) -> Result<(), String>;
     /// Whether `who` is still named in `path`'s access list (read back, not assumed).
     fn mentions(&self, path: &Path, who: &str) -> Result<bool, String>;
@@ -105,15 +111,23 @@ impl Acl for Icacls {
         Ok(())
     }
 
+    fn scrub(&self, root: &Path, who: &str) -> Result<(), String> {
+        let script = format!(
+            "$w='{}'; $root='{}'; {SCRUB}",
+            ps_quote(who),
+            ps_quote(&root.to_string_lossy())
+        );
+        powershell(&script).map_err(|e| {
+            format!(
+                "could not clear `{who}` from the tree; it may still reach these, delete them: {e}"
+            )
+        })
+    }
+
     fn remove(&self, path: &Path, who: &str) -> Result<(), String> {
+        // Never `/T`: icacls follows junctions, and the account can make them.
         for kind in ["/remove:g", "/remove:d"] {
-            icacls(&[
-                path.as_os_str(),
-                kind.as_ref(),
-                who.as_ref(),
-                "/T".as_ref(),
-                "/C".as_ref(),
-            ])?;
+            icacls(&[path.as_os_str(), kind.as_ref(), who.as_ref()])?;
         }
         Ok(())
     }
@@ -160,22 +174,10 @@ fn deny_script_run(rules: &[Rule], who: &str) -> Result<(), String> {
         // stored SYNCHRONIZE in the ACE (measured 2026-11-17, ROADMAP row 29: the account could not
         // list `.git`, so `git status` failed), so the rule goes in through `Set-Acl`, which stores
         // exactly the rights named.
-        // PowerShell closes a single-quoted literal on any of these five, not only the ASCII one;
-        // each is held inside the literal by doubling it.
-        let q = |s: &str| {
-            let mut out = String::with_capacity(s.len());
-            for c in s.chars() {
-                if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
-                    out.push(c);
-                }
-                out.push(c);
-            }
-            out
-        };
         // .NET calls, not the `Get-Acl`/`Set-Acl` cmdlets: on the GitHub Windows runner the inherited
         // PSModulePath made Windows PowerShell fail to load Microsoft.PowerShell.Security (CI run
         // 44429020557), and the variable is cleared below as well.
-        let mut script = format!("$ErrorActionPreference='Stop'; $w='{}'; ", q(who));
+        let mut script = format!("$ErrorActionPreference='Stop'; $w='{}'; ", ps_quote(who));
         for Rule {
             path,
             is_dir,
@@ -193,25 +195,71 @@ fn deny_script_run(rules: &[Rule], who: &str) -> Result<(), String> {
                 "$p='{}'; $acl=[System.IO.{kind}]::GetAccessControl($p); \
                  $r=New-Object System.Security.AccessControl.FileSystemAccessRule($w,'{rights}','{flags}','None','Deny'); \
                  $acl.AddAccessRule($r); [System.IO.{kind}]::SetAccessControl($p,$acl); ",
-                q(&path.to_string_lossy())
+                ps_quote(&path.to_string_lossy())
             ));
         }
-        let out = Command::new("powershell.exe")
-            .env_remove("PSModulePath")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .output()
-            .map_err(|e| format!("cannot run powershell.exe: {e}"))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(format!(
-                "exact-rights deny failed ({}): {}",
-                out.status,
-                String::from_utf8_lossy(&out.stderr).trim()
-            ))
-        }
+        powershell(&script).map_err(|e| format!("exact-rights deny failed {e}"))
     }
 }
+
+/// PowerShell closes a single-quoted literal on any of these five, not only the ASCII one; each is
+/// held inside the literal by doubling it.
+fn ps_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn powershell(script: &str) -> Result<(), String> {
+    let out = Command::new("powershell.exe")
+        .env_remove("PSModulePath")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output()
+        .map_err(|e| format!("cannot run powershell.exe: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+/// Body of [`Icacls::scrub`], with `$w` (account) and `$root` already set. A folder is taken back
+/// before it is listed. A link is never followed: a bind refuses links at open, so any present was
+/// made during the session and only the link itself changes owner.
+const SCRUB: &str = "$ErrorActionPreference='Continue'; \
+    try { $sid=(New-Object System.Security.Principal.NTAccount($w)).Translate([System.Security.Principal.SecurityIdentifier]) } \
+    catch { [Console]::Error.Write('no such account'); exit 1 }; \
+    $st=[System.Security.Principal.SecurityIdentifier]; \
+    $me=[System.Security.Principal.WindowsIdentity]::GetCurrent(); \
+    $bad=New-Object System.Collections.Generic.List[string]; \
+    $todo=New-Object System.Collections.Generic.Stack[string]; $todo.Push($root); \
+    while ($todo.Count) { $p=$todo.Pop(); try { \
+    $attr=[System.IO.File]::GetAttributes($p); \
+    if ($attr -band [System.IO.FileAttributes]::ReparsePoint) { \
+    $null = icacls.exe $p /setowner $me.Name /L /Q; if ($LASTEXITCODE) { $bad.Add($p) }; continue }; \
+    $dir=[bool]($attr -band [System.IO.FileAttributes]::Directory); \
+    $k=if ($dir) { [System.IO.Directory] } else { [System.IO.File] }; \
+    $t=if ($dir) { 'System.Security.AccessControl.DirectorySecurity' } else { 'System.Security.AccessControl.FileSecurity' }; \
+    $owned=$k::GetAccessControl($p,'Owner').GetOwner($st) -eq $sid; \
+    if ($owned) { $o=New-Object $t; $o.SetOwner($me.User); $k::SetAccessControl($p,$o) }; \
+    $d=$k::GetAccessControl($p,'Access'); \
+    $mine=@($d.GetAccessRules($true,$false,$st) | Where-Object { $owned -or $_.IdentityReference -eq $sid }); \
+    if ($owned -or $mine.Count) { \
+    if ($owned) { $d.SetAccessRuleProtection($false,$false) }; \
+    foreach ($r in $mine) { $d.RemoveAccessRuleSpecific($r) }; \
+    $k::SetAccessControl($p,$d) }; \
+    if ($dir) { foreach ($c in [System.IO.Directory]::GetFileSystemEntries($p)) { $todo.Push($c) } } \
+    } catch { $bad.Add($p) } }; \
+    if ($bad.Count) { [Console]::Error.Write(($bad | Select-Object -First 20) -join '; '); exit 1 }";
 
 /// Whether `icacls` output has an EXPLICIT entry for `who`. An inherited one (`(I)`) belongs to a
 /// parent and is not ours to remove: under `C:\Projects` the account has an inherited deny, and
@@ -327,6 +375,11 @@ fn undo(e: &Entry, acl: &dyn Acl) -> Result<(), String> {
     let mut paths: Vec<&Path> = vec![e.root.as_path()];
     paths.extend(e.denied.iter().chain(&e.pinned).map(PathBuf::as_path));
     let mut problems = Vec::new();
+    if e.root.exists()
+        && let Err(x) = acl.scrub(&e.root, &e.who)
+    {
+        problems.push(x);
+    }
     for p in &paths {
         if p.exists()
             && let Err(x) = acl.remove(p, &e.who)
@@ -609,6 +662,7 @@ pub(crate) mod tests {
         pub(crate) sticky: Rc<RefCell<BTreeSet<String>>>,
         pub(crate) state: Rc<RefCell<BTreeSet<String>>>,
         pub(crate) fail_grant: bool,
+        pub(crate) fail_scrub: bool,
     }
 
     impl Acl for Fake {
@@ -630,6 +684,13 @@ pub(crate) mod tests {
                 self.log.borrow_mut().push(format!("pin {}", p.display()));
                 self.state.borrow_mut().insert(norm(p));
             }
+            Ok(())
+        }
+        fn scrub(&self, p: &Path, _: &str) -> Result<(), String> {
+            if self.fail_scrub {
+                return Err("still owns a file".into());
+            }
+            self.log.borrow_mut().push(format!("scrub {}", p.display()));
             Ok(())
         }
         fn remove(&self, p: &Path, _: &str) -> Result<(), String> {
@@ -742,6 +803,67 @@ pub(crate) mod tests {
             1,
             "an unproven removal stays reclaimable"
         );
+    }
+
+    #[test]
+    fn revoke_scrubs_the_tree_and_a_failure_keeps_the_journal() {
+        let (root, j) = project("scrub");
+        let f = Fake::default();
+        open(&root, &j, &f).unwrap().revoke().unwrap();
+        let want = format!("scrub {}", root.display());
+        assert!(f.log.borrow().contains(&want), "{:?}", f.log.borrow());
+        let f = Fake {
+            fail_scrub: true,
+            ..Fake::default()
+        };
+        let e = open(&root, &j, &f).unwrap().revoke().unwrap_err();
+        assert!(e.contains("still owns"), "{e}");
+        assert_eq!(j.entries().len(), 1, "stays reclaimable");
+        assert!(f.state.borrow().is_empty(), "the grant is still removed");
+    }
+
+    /// A link made in a bound tree must not turn the removal on anything outside it, and a link to
+    /// its own tree must not make it walk forever. Real `icacls` and PowerShell; the built-in
+    /// Guests group stands in for the account.
+    #[cfg(windows)]
+    #[test]
+    fn removal_does_not_follow_a_junction_out_of_the_tree_or_round_it() {
+        let root = dir("follow-root");
+        let out = dir("follow-out");
+        fs::write(out.join("CLAUDE.md"), "x").unwrap();
+        fs::create_dir_all(root.join("d")).unwrap();
+        fs::write(root.join("d/a"), "x").unwrap();
+        let deny = |p: &Path| icacls(&[p.as_os_str(), "/deny".as_ref(), "Guests:(W)".as_ref()]);
+        deny(&out.join("CLAUDE.md")).unwrap();
+        deny(&root.join("d/a")).unwrap();
+        for (link, to) in [
+            (root.join("out"), &out),
+            (root.join("d").join("loop"), &root),
+        ] {
+            let made = Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(to)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "control: the junction is made");
+        }
+        let t0 = std::time::Instant::now();
+        Icacls.scrub(&root, "Guests").unwrap();
+        Icacls.remove(&root, "Guests").unwrap();
+        let took = t0.elapsed();
+        let outside = Icacls.mentions(&out.join("CLAUDE.md"), "Guests").unwrap();
+        let inside = Icacls.mentions(&root.join("d/a"), "Guests").unwrap();
+        let _ = fs::remove_dir(root.join("out"));
+        let _ = fs::remove_dir(root.join("d").join("loop"));
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&out);
+        assert!(!inside, "control: the entry inside the tree is removed");
+        assert!(
+            outside,
+            "an entry outside the tree was removed through a link"
+        );
+        assert!(took.as_secs() < 60, "took {took:?}");
     }
 
     #[test]
