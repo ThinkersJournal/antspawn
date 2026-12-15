@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use antspawn::adapter::dispatch::JitTransport;
 use antspawn::adapter::github::Secret;
 use antspawn::adapter::guest_secret;
-use antspawn::adapter::vm_backend::{ScriptHost, VmHost, VmHostConfig, VmTransport};
+use antspawn::adapter::vm_backend::{GuestNet, ScriptHost, VmHost, VmHostConfig, VmTransport};
 
 /// A made-up value shaped like a JIT config. Never a real one.
 const FAKE: &str = "RkFLRS1KSVQtQ09ORklHLU5PVC1SRUFMLTQyNDI0Mg==";
@@ -27,6 +27,11 @@ fn main() {
     }
     let cred = guest_secret::default_dir().expect("ProgramData");
     println!("PILOT {}", guest_secret::check(&cred).unwrap_or_else(|e| e));
+    // the slot-1 pair; pass another pool switch only with its own pair
+    let net = GuestNet {
+        address: "10.77.1.2".parse().expect("address"),
+        proxy: "10.77.1.1:3128".parse().expect("proxy"),
+    };
     let host = ScriptHost {
         runner: PowerShell,
         cfg: VmHostConfig {
@@ -34,6 +39,7 @@ fn main() {
             base_sha256: a[1].clone(),
             vm_dir: a[2].clone(),
             switch: a[3].clone(),
+            net,
             memory_mb: 4096,
             vcpus: 2,
             secret_dir: cred.clone(),
@@ -93,6 +99,7 @@ fn main() {
                 runner: PowerShell,
                 secret_dir: cred.clone(),
                 runner_dir: r"C:\runner".into(),
+                net,
             };
             if t.deliver(vm, &Secret::new(FAKE.into())).is_ok() {
                 Ok("started".to_string())

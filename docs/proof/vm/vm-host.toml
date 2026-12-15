@@ -3,5 +3,7 @@ base = 'C:\vmimages\pilot\core-sealed-base.vhdx'
 base_sha256 = "98306bf907f6ddcf1ba4285867ff8d25ddc805f7a9f7e68394b311bc9021dae8"
 vm_dir = 'C:\vmimages\pilot-run'
 switch = "antspawn-sw1"
+guest_address = "10.77.1.2"
+proxy = "10.77.1.1:3128"
 memory_mb = 4096
 vcpus = 2
