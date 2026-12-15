@@ -566,3 +566,11 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **Controls (same functions, the guest's own address):** an own TCP listener read OPEN and, stopped, closed; an own UDP listener answered; ping answered.
 - **Closed:** TCP 443 to `1.1.1.1`, `140.82.112.6`, `8.8.8.8`; UDP 53 to `1.1.1.1`, `8.8.8.8`; a DNS lookup; on the host's slot address `10.77.1.1`, slot 2's `10.77.2.1` and the host's LAN address: TCP 22, 53, 80, 135, 139, 443, 445, 2179, 3128, 3129, 3389, 5357, 5985, 9962, 49664, UDP 53 and ping. The host listens on 135, 139, 2179 and 49664 among these, so those have something to reach.
 - **Not measured:** anything through the proxy (none was running, and no rule yet allows the guest to it: `scripts/egress-firewall.ps1`, elevated, not run); the forwarding-on switch control (elevated); another slot's guest; IPv6; the runner process inheriting the proxy.
+
+## 2026-12-15: row 9 re-run, the raw guest blocks the unsigned exe again (ref: branch `vm-seal-base` `f200fe2` on main `7d65f52`; run as `cires`; host Windows 10.0.26300.10253 with KB5143899 (2026-12-12), KB5137299 (12-09) and KB5135565 (12-08), wsb package 0.8.114.0)
+
+- **Run:** `cargo test --test windows_sandbox guest_sac_is_switched_off -- --nocapture`, three times in a row; 3 of 3 passed.
+- **Raw-`wsb` control (no switch-off), all three runs:** guest `VerifiedAndReputablePolicyState` = `0x1` (enforce) and the unsigned exe was refused on every start, the first included (`start1=start2=start3=1073751882`).
+- **Through the launcher, all three runs:** each of 3 VMs went `0x2` to `0x0` and started the exe 3/3; the host snapshot check passed.
+- **Differs from before:** 2026-11-07 let the first start through; 2026-12-05 and 12-06 blocked none. Not established: which update or image change did it.
+- **Not measured:** CodeIntegrity events, the guest build, the other five tests of the file. One box, one boot, one afternoon, so the "guest blocks unsigned exes" claim stays withdrawn (row 9): it has flipped twice.
