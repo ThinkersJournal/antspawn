@@ -51,10 +51,12 @@ pub trait Acl {
     fn deny_delete_many(&self, dirs: &[&Path], who: &str) -> Result<(), String>;
     /// Remove `who`'s explicit entries beneath `root`, and take back every file and folder there
     /// that `who` owns: an owner may rewrite an access list whatever the list says. Links are never
-    /// followed, and a file that has more than one name is left alone and named in the error, because its
-    /// list may be shared with a file outside the tree. An error names
-    /// what could not be done: a file whose list the account cut down to itself cannot be taken
-    /// back without elevation, only deleted, and that is left to the project's owner.
+    /// followed. A file with more than one name is left alone and named in the error, whether its other
+    /// name is inside the tree or outside it (read on the real account, 2026-12-16: an outside file's
+    /// explicit entry was still there after close). Not measured: the same case before this rule, and
+    /// a name made outside the tree after close. An error names what could not be done: a file whose
+    /// list the account cut down to itself cannot be taken back without elevation, only deleted, and
+    /// that is left to the project's owner.
     fn scrub(&self, root: &Path, who: &str) -> Result<(), String>;
     /// Remove every explicit entry for `who` on `path` itself.
     fn remove(&self, path: &Path, who: &str) -> Result<(), String>;
