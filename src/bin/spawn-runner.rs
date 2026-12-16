@@ -113,8 +113,11 @@ fn serve(layout: &Layout) -> Result<(), String> {
             let _ = std::fs::remove_dir_all(layout.job_scratch(&id));
             let tmp = results.join("result.tmp");
             if !tmp.exists() {
-                let why = format!("session host ended without a result ({status:?})");
-                let _ = std::fs::write(results.join("error.txt"), why);
+                // The host's own reason, if it wrote one, is the real one; this is only the fallback.
+                if !results.join("error.txt").exists() {
+                    let why = format!("session host ended without a result ({status:?})");
+                    let _ = std::fs::write(results.join("error.txt"), why);
+                }
                 std::fs::write(&tmp, encode_exit(Exit::Killed)).map_err(|e| e.to_string())?;
             }
             std::fs::rename(&tmp, results.join("exit.code")).map_err(|e| e.to_string())?;
@@ -130,8 +133,11 @@ fn serve(layout: &Layout) -> Result<(), String> {
             let _ = std::fs::remove_dir_all(layout.job_work(&id));
             let tmp = results.join("result.tmp");
             if !tmp.exists() {
-                let why = format!("exec ended without a result ({status:?})");
-                let _ = std::fs::write(results.join("error.txt"), why);
+                // The job's own reason, if it wrote one, is the real one; this is only the fallback.
+                if !results.join("error.txt").exists() {
+                    let why = format!("exec ended without a result ({status:?})");
+                    let _ = std::fs::write(results.join("error.txt"), why);
+                }
                 std::fs::write(&tmp, encode_exit(Exit::Killed)).map_err(|e| e.to_string())?;
             }
             std::fs::rename(&tmp, results.join("exit.code")).map_err(|e| e.to_string())?;
@@ -165,6 +171,7 @@ fn exec(layout: &Layout, id: &str) -> Result<(), String> {
         r.map_err(|e| fail(format!("mount `{}`: {e}", m.guest)))?;
     }
 
+    let cleanup = take_baseline(&cfg, &results).map_err(&fail)?;
     let job = sandbox::contain(spec.limits.ram_mb).map_err(|e| fail(format!("job object: {e}")))?;
 
     let cwd = spec
@@ -222,11 +229,76 @@ fn exec(layout: &Layout, id: &str) -> Result<(), String> {
                 .map_err(|e| fail(format!("output `{}`: {e}", o.name)))?;
         }
     }
+    // Close-time cleanup of the account's processes and scheduled tasks, before the answer is written.
+    let exit = match sweep_account(&cleanup) {
+        Ok(()) => exit,
+        Err(e) => {
+            eprintln!("spawn-runner: {}", fail(e));
+            Exit::Killed
+        }
+    };
     std::fs::write(results.join("result.tmp"), encode_exit(exit))
         .map_err(|e| fail(e.to_string()))?;
     // Kills every process in the job, this one included.
     sandbox::terminate(job);
     Ok(())
+}
+
+/// What the account owns before a job or session starts. A runner that cannot read it refuses to start:
+/// the end could not tell what is new, and an unreadable listing must not read as clean.
+fn take_baseline(
+    cfg: &RunnerConfig,
+    results: &std::path::Path,
+) -> Result<Option<(antspawn::account_sweep::Baseline, std::fs::File)>, String> {
+    // The cleanup takes everything new under the account to be this runner's: true of a dedicated
+    // runner account, false of a person's login. So it runs only for the account `runner.toml` names
+    // (written by the deployer, which the account cannot change); with none named it does nothing and
+    // says so; with another user named it refuses.
+    let me = std::env::var("USERNAME").unwrap_or_default();
+    match &cfg.cleanup_account {
+        None => {
+            let note = "cleanup not configured: no process or scheduled task of this account was touched (runner.toml cleanup_account is unset)";
+            eprintln!("spawn-runner: {note}");
+            let _ = std::fs::write(results.join("cleanup.txt"), note);
+            return Ok(None);
+        }
+        Some(named) if !cfg.cleans_up_for(&me) => {
+            return Err(format!(
+                "cleanup refused: runner.toml cleanup_account is `{named}` but this runner runs as `{me}`; nothing was touched and the job did not run"
+            ));
+        }
+        Some(_) => {}
+    }
+    // First the account's lock (another runner of the account would be swept with this one's leftovers),
+    // then the baseline; the lock is held until this process ends.
+    let guard = antspawn::account_sweep::lock_account(Duration::from_secs(1800))
+        .map_err(|e| format!("cleanup lock: {e}"))?;
+    let base =
+        antspawn::account_sweep::Baseline::take().map_err(|e| format!("cleanup baseline: {e}"))?;
+    Ok(Some((base, guard)))
+}
+
+/// Kill what the account started since `base` and delete the scheduled tasks it made; an error names what
+/// is still there.
+fn sweep_account(
+    cleanup: &Option<(antspawn::account_sweep::Baseline, std::fs::File)>,
+) -> Result<(), String> {
+    let Some((base, _guard)) = cleanup else {
+        return Ok(());
+    };
+    let r = antspawn::account_sweep::sweep(
+        base,
+        &antspawn::account_sweep::is_own_image,
+        &|_| true,
+        &|_| true,
+        4,
+    )
+    .map_err(|e| format!("cleanup: {e}"))?;
+    if r.is_clean() {
+        Ok(())
+    } else {
+        Err(format!("cleanup left: {}", r.leftover.join("; ")))
+    }
 }
 
 fn wait(child: &mut std::process::Child, limit: Duration) -> Exit {
@@ -289,6 +361,7 @@ fn session(layout: &Layout, id: &str) -> Result<(), String> {
         Some(r) => antspawn::session_host::bind_root(r, layout).map_err(fail)?,
         None => work.clone(),
     };
+    let cleanup = take_baseline(&cfg, &results).map_err(&fail)?;
     let job = sandbox::contain(None).map_err(|e| fail(format!("job object: {e}")))?;
 
     // The pipe is created inside the job, so the host dies with everything else it started.
@@ -330,6 +403,15 @@ fn session(layout: &Layout, id: &str) -> Result<(), String> {
     let code = match &ended {
         Ended::Broken(_) => Exit::Killed,
         Ended::Closed | Ended::Disconnected => Exit::Code(0),
+    };
+    // Close-time cleanup of the account's processes and scheduled tasks, before the answer is written;
+    // one that would not go makes the session `killed`, with the reason in `error.txt`.
+    let code = match sweep_account(&cleanup) {
+        Ok(()) => code,
+        Err(e) => {
+            eprintln!("spawn-runner: {}", fail(e));
+            Exit::Killed
+        }
     };
     let _ = std::fs::write(results.join("result.tmp"), encode_exit(code));
     // Kills every process in the job, this one included; `serve` wipes the work dir afterwards.

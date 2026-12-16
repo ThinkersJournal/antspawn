@@ -222,7 +222,7 @@ for ($n = 1; $n -le $Count; $n++) {
         Acl "$dir\spool" @('/grant:r', "${LauncherUser}:(OI)(CI)M", "*${sid}:(OI)(CI)RX")
         Acl "$dir\results" @('/grant:r', "*${sid}:(OI)(CI)M", "${LauncherUser}:(OI)(CI)(RX,D,DC)")
         Acl "$dir\work" @('/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', "*${sid}:(OI)(CI)M")
-        Set-Content -Path "$dir\runner.toml" -Value "max_time_s = 600`nmax_ram_mb = 4096`n" -Encoding ascii
+        Set-Content -Path "$dir\runner.toml" -Value "max_time_s = 600`nmax_ram_mb = 4096`ncleanup_account = $name`n" -Encoding ascii
     }
 
     foreach ($p in $DenyPath) {

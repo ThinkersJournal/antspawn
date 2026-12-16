@@ -20,6 +20,9 @@ struct Root(PathBuf);
 
 impl Root {
     fn new(tag: &str) -> Root {
+        Root::with(tag, "")
+    }
+    fn with(tag: &str, extra: &str) -> Root {
         let r = std::env::temp_dir().join(format!("antspawn-rt-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&r);
         for d in ["spool", "results", "work"] {
@@ -27,7 +30,7 @@ impl Root {
         }
         std::fs::write(
             r.join("runner.toml"),
-            "max_time_s = 30\nmax_ram_mb = 1024\n",
+            format!("max_time_s = 30\nmax_ram_mb = 1024\n{extra}"),
         )
         .unwrap();
         Root(r)
@@ -203,4 +206,88 @@ fn the_root_flag_decides_the_tree_and_its_children_inherit_it() {
     let bad = Command::new(RUNNER).args(["--root"]).status().unwrap();
     assert_eq!(bad.code(), Some(2));
     env.destroy().unwrap();
+}
+
+/// Provision, `serve`, then read the named files of the one job's results BEFORE destroy removes them.
+fn serve_and_read(
+    root: &Root,
+    spec: &JobSpec,
+    names: &[&str],
+) -> (Option<String>, Vec<Option<String>>) {
+    let launcher = Account::new(root.layout());
+    let env = launcher.provision(spec).unwrap();
+    let st = Command::new(RUNNER)
+        .arg("serve")
+        .env("ANTSPAWN_ROOT", &root.0)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let id = std::fs::read_dir(root.0.join("results"))
+        .unwrap()
+        .next()
+        .expect("one job")
+        .unwrap()
+        .file_name();
+    let dir = root.0.join("results").join(id);
+    let code = std::fs::read_to_string(dir.join("exit.code")).ok();
+    let files = names
+        .iter()
+        .map(|n| std::fs::read_to_string(dir.join(n)).ok())
+        .collect();
+    let _ = env.destroy();
+    (code, files)
+}
+
+/// A runner whose config names no cleanup account touches no process and no scheduled task, and says so:
+/// a process the test starts while the job runs (new under this user, as a leftover would be) survives.
+#[test]
+fn an_unconfigured_account_is_not_swept_and_the_runner_says_so() {
+    let root = Root::new("nocleanup");
+    let bystander = std::thread::spawn(|| {
+        // Started after the runner's baseline would have been taken, while the job sleeps.
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    });
+    let (code, files) = serve_and_read(&root, &spec(&["sleep", "6"], ""), &["cleanup.txt"]);
+    let mut p = bystander.join().unwrap();
+    let pid = p.id();
+    let alive_after = p.try_wait().unwrap().is_none();
+    let _ = p.kill();
+    assert_eq!(
+        decode_exit(&code.expect("exit.code")).unwrap(),
+        Exit::Code(0),
+        "control: the job itself runs"
+    );
+    assert!(
+        alive_after,
+        "process {pid} started during the job was ended by a runner with no cleanup account"
+    );
+    let note = files[0]
+        .clone()
+        .expect("the runner records that it did not clean up");
+    assert!(note.contains("not configured"), "{note}");
+}
+
+/// A config naming another user refuses the job, touches nothing and names the account it was given.
+#[test]
+fn a_cleanup_account_that_is_not_this_user_refuses_the_job() {
+    let root = Root::with(
+        "othercleanup",
+        "cleanup_account = 'someone-else-entirely'\n",
+    );
+    let (code, files) = serve_and_read(&root, &spec(&["write", "made.txt"], ""), &["error.txt"]);
+    let err = files[0].clone().expect("the refusal is written down");
+    assert!(
+        err.contains("cleanup refused") && err.contains("someone-else-entirely"),
+        "{err}"
+    );
+    assert_eq!(
+        decode_exit(&code.expect("exit.code")).unwrap(),
+        Exit::Killed,
+        "the job must not be reported as having run"
+    );
 }

@@ -118,8 +118,8 @@ Step "results: the account writes; $LauncherUser reads and deletes its own job d
 Step "work: the account only" {
     Acl "$Root\work" @('/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', "*${sid}:(OI)(CI)M")
 }
-Step "runner.toml: max_time_s=$MaxTimeS max_ram_mb=$MaxRamMb (admin-written; the account cannot change it)" {
-    Set-Content -Path "$Root\runner.toml" -Value "max_time_s = $MaxTimeS`nmax_ram_mb = $MaxRamMb`n" -Encoding ascii
+Step "runner.toml: max_time_s=$MaxTimeS max_ram_mb=$MaxRamMb cleanup_account=$AccountName (admin-written; the account cannot change it)" {
+    Set-Content -Path "$Root\runner.toml" -Value "max_time_s = $MaxTimeS`nmax_ram_mb = $MaxRamMb`ncleanup_account = $AccountName`n" -Encoding ascii
 }
 foreach ($p in $DenyPath) {
     Step "deny the account all access to $p (WARNING: the ACE propagates to EVERY file and folder under $p, which can take minutes on a large tree; it affects only $AccountName, no other user or lane)" { Acl $p @('/deny', "*${sid}:(OI)(CI)F") }

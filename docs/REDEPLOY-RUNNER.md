@@ -17,6 +17,11 @@ No ACL, account or task changes; it is one file, hash-checked before and read ba
    `& C:\Projects\antspawn\docs\proof\PASTE-redeploy-runner.ps1 -Source C:\Users\cires\antspawn-staging\runner-<sha8>\spawn-runner.exe`
    It refuses an artifact whose hash differs from its `.sha256` file, refuses while a `spawn-runner` process runs, keeps
    `spawn-runner.exe.bak-pre-<sha8>`, copies to `.new`, verifies, moves over, reads the hash back and prints the ACL.
+2b. **Close-time cleanup (this runner and later):** the runner cleans up the account's processes and scheduled tasks only for
+   the account `runner.toml` names in `cleanup_account` (fail closed: unset = nothing is cleaned up and `cleanup.txt` says so;
+   another user's name = the job is refused). After the swap, name the dedicated account: dry run first (not elevated, changes
+   nothing), then elevated: `& C:\Projects\antspawn\docs\proof\PASTE-runner-cleanup-account.ps1` and
+   `... -Apply`. Do it AFTER the swap: an older runner refuses the extra key. Never name a person's login.
 3. **Not elevated:** read it back yourself: `(Get-FileHash 'C:\Program Files\antspawn\spawn-runner.exe').Hash` equals the CI hash; then
    `cargo test --test account_session` (`RUST_TEST_THREADS=1`) must pass without printing `UNVERIFIED`. Record both in `docs/MEASUREMENTS.md`.
 
