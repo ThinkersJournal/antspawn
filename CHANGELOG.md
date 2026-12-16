@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 — `vm_net_probe` example: guest gateway and peer guest options; forwarding-on control recorded as unmeasured
+
+- **`examples/vm_net_probe.rs`** gains `VM_NET_PROBE_GATEWAY` (a default route for the guest) and `VM_NET_PROBE_PEER=1` (a second guest on `antspawn-sw2` with its own listener, probed from the first). Examples only; the library and the launchers are unchanged.
+- **Measured, negative:** with `antspawn-sw1` forwarding Enabled in two elevated windows the probe still read the other slot closed, so the forwarding-on switch control of ROADMAP row 44 is **unmeasured**; the closed paths and the proxy path stand (`docs/MEASUREMENTS.md`, 2026-12-15).
+
 ## 0.3.0 — **BREAKING**: `vm-host.toml` needs `guest_address` and `proxy`; sealed VM base; `windows-sandbox` certified for `gpu.cuda`
 
 - **A runner VM now gets a network.** The pool switch has no DHCP and nothing addressed the guest, so it could not have reached the proxy. After boot the adapter sets the static address, no gateway, no DNS, and the proxy variables, and reads them back; the runner process gets the proxy too. `proxy` must be one of the group's `egress_listen`. In the library, `VmHostConfig` and `VmTransport` gain a `net` field.
