@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3 — Fixed
+
+`bind` now also protects the bind root itself from being renamed or moved away during a session, and the close-time cleanup no longer touches a file that has more than one name: it leaves such a file as it is and names it in the error, so the close reports it instead of reporting a clean removal. Verified with unit tests (root pinned first; a second name found, plain files not).
+
 ## 0.3.2 — Fixed: close-time cleanup of the account's processes and scheduled tasks
 
 `spawn-runner` now takes a baseline of what the restricted account owns (its processes, by token owner and start time, and its scheduled tasks) before a job or session starts, and at the end removes everything the account owns that was not in it, repeating until a pass finds nothing new. It runs only for the account `runner.toml` names in the new `cleanup_account` key (set by whoever deploys): unset, the runner cleans up nothing and writes `cleanup.txt` saying so; naming another user than the one it runs as, it refuses the job. It takes a per-user lock first (two runners of one account would sweep each other) and spares other processes of the runner's own executable. A cleanup that cannot read its listing refuses to start the job, and one that leaves something behind ends the job as `killed` with the reason in `error.txt`. New module `account_sweep`; `windows-sys` gains the `Win32_System_Diagnostics_ToolHelp` feature. Verified in-process as the current user (`tests/close_cleanup.rs`: what is new goes, a process and a task from before the baseline stay) and by unit tests of the parsers; the real-account check needs the redeployed runner and is UNVERIFIED until then.
