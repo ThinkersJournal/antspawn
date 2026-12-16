@@ -120,9 +120,24 @@ pub struct RunnerConfig {
     pub max_time_s: u64,
     /// Largest per-process memory limit a job may ask for.
     pub max_ram_mb: u64,
+    /// The dedicated runner account whose processes and scheduled tasks are cleaned up when a job or
+    /// session ends, named by whoever deploys (`antspawn-run`, or `DOMAIN\antspawn-run`). Unset: the
+    /// runner cleans up nothing and says so. Naming a user other than the one the runner runs as: the
+    /// job is refused. Never name a person's login: the cleanup removes everything new that the account
+    /// owns.
+    #[serde(default)]
+    pub cleanup_account: Option<String>,
 }
 
 impl RunnerConfig {
+    /// Does `cleanup_account` name `user` (a bare name or `DOMAIN\name`, either side, any case)?
+    pub fn cleans_up_for(&self, user: &str) -> bool {
+        let last = |s: &str| s.rsplit('\\').next().unwrap_or(s).to_ascii_lowercase();
+        self.cleanup_account
+            .as_deref()
+            .is_some_and(|c| !c.trim().is_empty() && last(c) == last(user))
+    }
+
     pub fn from_toml(text: &str) -> Result<Self, String> {
         toml::from_str(text).map_err(|e| format!("runner.toml: {e}"))
     }
@@ -249,6 +264,7 @@ mod tests {
     const CFG: RunnerConfig = RunnerConfig {
         max_time_s: 600,
         max_ram_mb: 4096,
+        cleanup_account: None,
     };
 
     fn spec(extra: &str) -> JobSpec {
@@ -356,5 +372,24 @@ mod tests {
     fn config_rejects_unknown_keys() {
         assert!(RunnerConfig::from_toml("max_time_s = 1\nmax_ram_mb = 1\n").is_ok());
         assert!(RunnerConfig::from_toml("max_time_s = 1\nmax_ram_mb = 1\nx = 2\n").is_err());
+    }
+
+    #[test]
+    fn the_cleanup_account_is_unset_by_default_and_names_a_user_by_its_bare_name_or_domain_form() {
+        let c = RunnerConfig::from_toml("max_time_s = 1\nmax_ram_mb = 1\n").unwrap();
+        assert_eq!(c.cleanup_account, None);
+        assert!(!c.cleans_up_for("anyone"), "unset must name nobody");
+        let c = RunnerConfig::from_toml(
+            "max_time_s = 1\nmax_ram_mb = 1\ncleanup_account = 'TUF\\antspawn-run'\n",
+        )
+        .unwrap();
+        assert!(c.cleans_up_for("antspawn-run"));
+        assert!(c.cleans_up_for("OTHERDOM\\ANTSPAWN-RUN"));
+        assert!(!c.cleans_up_for("cires"));
+        assert!(!c.cleans_up_for(""));
+        let blank =
+            RunnerConfig::from_toml("max_time_s = 1\nmax_ram_mb = 1\ncleanup_account = '  '\n")
+                .unwrap();
+        assert!(!blank.cleans_up_for("  "), "a blank name must name nobody");
     }
 }
