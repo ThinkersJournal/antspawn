@@ -51,7 +51,8 @@ pub trait Acl {
     fn deny_delete_many(&self, dirs: &[&Path], who: &str) -> Result<(), String>;
     /// Remove `who`'s explicit entries beneath `root`, and take back every file and folder there
     /// that `who` owns: an owner may rewrite an access list whatever the list says. Links are never
-    /// followed, so a link made in the tree cannot turn this on anything outside it. An error names
+    /// followed, and a file that has more than one name is left alone and named in the error, because its
+    /// list may be shared with a file outside the tree. An error names
     /// what could not be done: a file whose list the account cut down to itself cannot be taken
     /// back without elevation, only deleted, and that is left to the project's owner.
     fn scrub(&self, root: &Path, who: &str) -> Result<(), String>;
@@ -112,10 +113,18 @@ impl Acl for Icacls {
     }
 
     fn scrub(&self, root: &Path, who: &str) -> Result<(), String> {
+        // A file with more than one name may be the same file as one outside the tree: its list is
+        // shared, so it is left alone and named instead.
+        let shared = multi_linked(root);
+        let skip: Vec<String> = shared
+            .iter()
+            .map(|p| format!("'{}'", ps_quote(&p.to_string_lossy())))
+            .collect();
         let script = format!(
-            "$w='{}'; $root='{}'; {SCRUB}",
+            "$w='{}'; $root='{}'; $skip=@({}); {SCRUB}",
             ps_quote(who),
-            ps_quote(&root.to_string_lossy())
+            ps_quote(&root.to_string_lossy()),
+            skip.join(",")
         );
         powershell(&script).map_err(|e| {
             format!(
@@ -246,6 +255,7 @@ const SCRUB: &str = "$ErrorActionPreference='Continue'; \
     $attr=[System.IO.File]::GetAttributes($p); \
     if ($attr -band [System.IO.FileAttributes]::ReparsePoint) { \
     $null = icacls.exe $p /setowner $me.Name /L /Q; if ($LASTEXITCODE) { $bad.Add($p) }; continue }; \
+    if ($skip -contains $p) { $bad.Add($p + ' (more than one name)'); continue }; \
     $dir=[bool]($attr -band [System.IO.FileAttributes]::Directory); \
     $k=if ($dir) { [System.IO.Directory] } else { [System.IO.File] }; \
     $t=if ($dir) { 'System.Security.AccessControl.DirectorySecurity' } else { 'System.Security.AccessControl.FileSecurity' }; \
@@ -260,6 +270,56 @@ const SCRUB: &str = "$ErrorActionPreference='Continue'; \
     if ($dir) { foreach ($c in [System.IO.Directory]::GetFileSystemEntries($p)) { $todo.Push($c) } } \
     } catch { $bad.Add($p) } }; \
     if ($bad.Count) { [Console]::Error.Write(($bad | Select-Object -First 20) -join '; '); exit 1 }";
+
+/// Files under `root` that have more than one name, or whose link count cannot be read. Links are not
+/// followed. Such a file may be the same file as one outside the tree, so the scrub does not touch it.
+#[cfg(windows)]
+fn multi_linked(root: &Path) -> Vec<PathBuf> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, GetFileInformationByHandle,
+    };
+    let mut found = Vec::new();
+    let mut todo = vec![root.to_path_buf()];
+    while let Some(dir) = todo.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(md) = fs::symlink_metadata(&p) else {
+                found.push(p);
+                continue;
+            };
+            if is_reparse(&md) {
+                continue;
+            }
+            if md.is_dir() {
+                todo.push(p);
+                continue;
+            }
+            let f = fs::OpenOptions::new()
+                .access_mode(FILE_READ_ATTRIBUTES)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                .open(&p);
+            let links = f.ok().and_then(|f| {
+                // SAFETY: a zeroed plain-data struct, filled by the call on a handle `f` keeps open.
+                let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+                let ok = unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) };
+                (ok != 0).then_some(info.nNumberOfLinks)
+            });
+            if links != Some(1) {
+                found.push(p);
+            }
+        }
+    }
+    found
+}
+
+#[cfg(not(windows))]
+fn multi_linked(_root: &Path) -> Vec<PathBuf> {
+    Vec::new()
+}
 
 /// Whether `icacls` output has an EXPLICIT entry for `who`. An inherited one (`(I)`) belongs to a
 /// parent and is not ours to remove: under `C:\Projects` the account has an inherited deny, and
@@ -545,7 +605,9 @@ impl BindGrant {
             .map(|p| (p.as_path(), p.is_dir()))
             .collect();
         self.acl.deny_writes_many(&denied, &self.entry.who)?;
-        let pinned: Vec<&Path> = self.entry.pinned.iter().map(PathBuf::as_path).collect();
+        // The root is pinned too, so it cannot be renamed or moved away whatever its parent's list says.
+        let mut pinned: Vec<&Path> = vec![self.entry.root.as_path()];
+        pinned.extend(self.entry.pinned.iter().map(PathBuf::as_path));
         self.acl.deny_delete_many(&pinned, &self.entry.who)?;
         self.acl.grant_modify(&self.entry.root, &self.entry.who)
     }
@@ -763,16 +825,33 @@ pub(crate) mod tests {
         let f = Fake::default();
         let g = open(&root, &j, &f).unwrap();
         let pinned = j.entries().remove(0).1.unwrap().pinned;
-        // `sub` holds `sub/.github`; `a` and `a/b` hold the nested file. The root and `src` are not.
+        // `sub` holds `sub/.github`; `a` and `a/b` hold the nested file. `src` does not.
         assert_eq!(
             pinned,
             [root.join("a"), root.join("a").join("b"), root.join("sub")]
         );
         let log = f.log.borrow().clone();
         assert!(log.last().unwrap().starts_with("grant "), "{log:?}");
-        assert_eq!(log.iter().filter(|l| l.starts_with("pin ")).count(), 3);
+        // Those three, and the root itself, which is pinned first.
+        let pins: Vec<_> = log.iter().filter(|l| l.starts_with("pin ")).collect();
+        assert_eq!(pins.len(), 4, "{log:?}");
+        assert_eq!(*pins[0], format!("pin {}", root.display()), "{log:?}");
         g.revoke().unwrap();
         assert!(f.state.borrow().is_empty(), "{:?}", f.state.borrow());
+    }
+
+    #[test]
+    fn files_with_more_than_one_name_are_found_and_single_ones_are_not() {
+        let (root, _j) = project("links");
+        let outside = dir("links-out");
+        fs::write(outside.join("o.txt"), "x").unwrap();
+        fs::hard_link(outside.join("o.txt"), root.join("second-name.txt")).unwrap();
+        let found = multi_linked(&root);
+        if cfg!(windows) {
+            assert_eq!(found, [root.join("second-name.txt")], "{found:?}");
+        }
+        // Control: the plain files of the project are not named.
+        assert!(!found.contains(&root.join("src").join("a.rs")));
     }
 
     #[test]
