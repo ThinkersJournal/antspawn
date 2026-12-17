@@ -224,9 +224,9 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
 name = "configurant"
-version = "0.11.4"
+version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f4d137af11cc5a69d81d5f297fe28e229850bc0a101c1aea4d014a520bdbf75"
+checksum = "ee7eaa667ff70185af0ba4c8cde7f5d7f494cee8b7eea9372a6d08117e595658"
 dependencies = [
  "clap",
  "redactant",
