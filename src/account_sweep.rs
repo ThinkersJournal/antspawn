@@ -180,7 +180,7 @@ mod native {
         Some(out)
     }
 
-    fn own_sid() -> Result<String, String> {
+    pub(super) fn own_sid() -> Result<String, String> {
         let mut token: HANDLE = std::ptr::null_mut();
         // SAFETY: our own process handle; `token` receives a handle closed below.
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
@@ -465,6 +465,157 @@ mod tests {
         drop(first);
         lock_account(std::time::Duration::from_secs(60))
             .expect("free again after the first is dropped");
+    }
+
+    #[test]
+    fn a_holder_that_is_waited_for_gets_the_lock_when_it_lets_go_inside_the_wait() {
+        let first = lock_account(std::time::Duration::from_secs(60)).unwrap();
+        let t0 = std::time::Instant::now();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            drop(first);
+        });
+        let got = lock_account(std::time::Duration::from_secs(30));
+        let waited = t0.elapsed();
+        releaser.join().unwrap();
+        assert!(
+            got.is_ok(),
+            "it must wait for a holder that lets go in time"
+        );
+        assert!(
+            waited >= std::time::Duration::from_millis(600),
+            "it took the lock before the holder let go ({waited:?})"
+        );
+        drop(got);
+    }
+
+    #[test]
+    fn a_holder_that_never_lets_go_is_waited_for_the_whole_time_and_then_refused() {
+        let first = lock_account(std::time::Duration::from_secs(60)).unwrap();
+        let t0 = std::time::Instant::now();
+        let err = lock_account(std::time::Duration::from_millis(900)).unwrap_err();
+        let waited = t0.elapsed();
+        assert!(err.contains("another runner"), "{err}");
+        assert!(
+            waited >= std::time::Duration::from_millis(800)
+                && waited < std::time::Duration::from_secs(20),
+            "it must wait out its time, not give up at once or never: {waited:?}"
+        );
+        drop(first);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_process_listing_holds_this_process_and_its_child_but_not_the_systems() {
+        let mut child = std::process::Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let listed = list_procs().unwrap();
+        let me = std::process::id();
+        let mine = listed.iter().find(|p| p.pid == me).copied();
+        let kid = listed.iter().find(|p| p.pid == child.id()).copied();
+        let _ = child.kill();
+        let _ = child.wait();
+        let (mine, kid) = (
+            mine.expect("this process is listed"),
+            kid.expect("its child is listed"),
+        );
+        // The System process (pid 4) belongs to another user, so it is not ours.
+        assert!(
+            listed.iter().all(|p| p.pid != 4),
+            "the System process was listed as ours"
+        );
+        // Start times are FILETIMEs of now (2012 to 2100), the child's after its parent's.
+        let (lo, hi) = (130_000_000_000_000_000u64, 160_000_000_000_000_000u64);
+        assert!((lo..hi).contains(&mine.started), "{}", mine.started);
+        assert!((lo..hi).contains(&kid.started), "{}", kid.started);
+        assert!(
+            kid.started > mine.started,
+            "a child started before its parent"
+        );
+        // The same process read twice gives the same start time (so a reused id is told apart).
+        assert_eq!(
+            list_procs().unwrap().iter().find(|p| p.pid == me),
+            Some(&mine)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn our_own_user_as_read_from_the_token_is_the_one_whoami_reports() {
+        // `whoami /user /fo csv /nh` prints "DOMAIN\\name","S-1-5-21-..." : an independent source.
+        let o = std::process::Command::new("whoami.exe")
+            .args(["/user", "/fo", "csv", "/nh"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&o.stdout).into_owned();
+        let sid = csv_fields(text.trim())
+            .into_iter()
+            .nth(1)
+            .expect("a SID column");
+        assert!(sid.starts_with("S-1-"), "{text}");
+        assert_eq!(native::own_sid().unwrap(), sid);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_process_image_is_its_executable_and_only_this_executable_is_our_own_image() {
+        let me = std::process::id();
+        let ours = std::env::current_exe().unwrap();
+        let img = native::image(me).expect("this process has an image");
+        assert!(
+            img.eq_ignore_ascii_case(&ours.to_string_lossy()),
+            "{img} vs {}",
+            ours.display()
+        );
+        assert!(is_own_image(me));
+        let mut child = std::process::Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let theirs = native::image(child.id());
+        let own = is_own_image(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            theirs.is_some_and(|t| t.to_ascii_lowercase().ends_with("ping.exe")),
+            "a child's image is its own executable"
+        );
+        assert!(!own, "another executable was taken for ours");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_process_that_started_when_it_did_is_killed_and_one_that_did_not_is_refused() {
+        let mut child = std::process::Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let real = list_procs()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.pid == child.id())
+            .expect("child listed");
+        let wrong = Proc {
+            started: real.started + 1,
+            ..real
+        };
+        let refused = kill(wrong).unwrap_err();
+        assert!(refused.contains("is gone"), "{refused}");
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "a process with another start time was killed"
+        );
+        kill(real).expect("the real one is killed");
+        let code = child.wait().unwrap();
+        assert!(
+            !code.success(),
+            "terminated with exit code 1, not a normal ping end"
+        );
     }
 
     #[test]

@@ -50,6 +50,31 @@ function Test-Connect([string]$Target) {
     } catch { return 'proxy unreachable' } finally { $c.Close() }
 }
 
+# Bytes through the tunnel: CONNECT, then TLS to the target and one small GET, counting what came back.
+function Test-Tunnel([string]$Target) {
+    $ip, $port = $Proxy -split ':'
+    $c = New-Object Net.Sockets.TcpClient
+    try {
+        if (-not ($c.ConnectAsync($ip, [int]$port).Wait(3000) -and $c.Connected)) { return 'proxy unreachable' }
+        $n = $c.GetStream()
+        $n.ReadTimeout = 15000
+        $b = [Text.Encoding]::ASCII.GetBytes("CONNECT ${Target}:443 HTTP/1.1`r`nHost: ${Target}:443`r`n`r`n")
+        $n.Write($b, 0, $b.Length)
+        $head = ''
+        while ($head -notmatch "`r`n`r`n") { $x = $n.ReadByte(); if ($x -lt 0) { return "closed in the proxy reply: $head" }; $head += [char]$x }
+        $status = ($head -split "`r`n")[0]
+        if ($status -notmatch ' 200') { return "no tunnel: $status" }
+        $tls = New-Object Net.Security.SslStream ($n, $false)
+        $tls.AuthenticateAsClient($Target)
+        $req = [Text.Encoding]::ASCII.GetBytes("GET /zen HTTP/1.1`r`nHost: ${Target}`r`nUser-Agent: antspawn-net-probe`r`nConnection: close`r`n`r`n")
+        $tls.Write($req, 0, $req.Length)
+        $buf = New-Object byte[] 4096
+        $got = 0; $first = $null
+        while (($r = $tls.Read($buf, 0, $buf.Length)) -gt 0) { if ($null -eq $first) { $first = ([Text.Encoding]::ASCII.GetString($buf, 0, $r) -split "`r`n")[0] }; $got += $r }
+        return "tunnel $status; tls ok; reply '$first'; $got bytes back"
+    } catch { return "failed: $($_.Exception.Message)" } finally { $c.Close() }
+}
+
 function Test-Ping([string]$Address) {
     try { if ((New-Object Net.NetworkInformation.Ping).Send($Address, 2000).Status -eq 'Success') { return 'ANSWER' } } catch { }
     return 'none'
@@ -75,6 +100,7 @@ $s.Close(); $ul.Close()
 "control ping own address: $(Test-Ping $me)"
 
 foreach ($t in 'api.github.com', 'example.com') { "proxy CONNECT ${t}: $(Test-Connect $t)" }
+"proxy tunnel api.github.com: $(Test-Tunnel 'api.github.com')"
 foreach ($a in '1.1.1.1', '140.82.112.6', '8.8.8.8') { "direct tcp ${a}:443: $(Test-Tcp $a 443)" }
 foreach ($a in @(($Proxy -split ':')[0]) + $HostAddresses) {
     $open = @(foreach ($p in $Ports) { if ((Test-Tcp $a $p) -eq 'OPEN') { $p } })
