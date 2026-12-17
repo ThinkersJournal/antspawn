@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6 — Measured: real-account session records, tests for the close-time cleanup, README and ROADMAP refresh
+
+A runner-only test (never ignored) with a `docs/MEASUREMENTS.md` entry for ROADMAP row 28's last open item: a detached process of the account that held a file open and created one every second was gone when `close` returned and wrote nothing after the revoke; the controls held. More `account_sweep` tests (a mutation pass over the file is recorded). Also recorded: the row 25 rerun (5 passed on the real runner; the 2026-10-31 failure is not explained), the `copy` and `bind` session lines through the built `spawn.exe`, a launcher kill during a bind session (the next open reclaims the entry), and two failed runs of the row 44 tunnel-bytes probe (cause not established, unmeasured). The probe script gains a tunnel check. README refreshed to 0.3.x; the EasyAnts card label reads "Not released yet"; ROADMAP holds updated.
+
 ## 0.3.5 — CI
 
 The `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (cargo-deny 0.20.2, SHA-256 checked, no Docker Hub pull, which throttles) instead of the EmbarkStudios Docker image. The job name, the checks and `deny.toml` are unchanged.
