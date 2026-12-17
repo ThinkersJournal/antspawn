@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.5 — CI
+
+The `deny` job runs cargo-deny from the checksummed release binary of CodeRipper's composite action (cargo-deny 0.20.2, SHA-256 checked, no Docker Hub pull, which throttles) instead of the EmbarkStudios Docker image. The job name, the checks and `deny.toml` are unchanged.
+
+— lane: coderipper
+
 ## 0.3.4 — Fixed
 
 Documentation of what the close-time cleanup does with a file that has more than one name, qualified to what was measured on the real account.
