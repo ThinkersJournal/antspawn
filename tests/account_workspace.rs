@@ -488,3 +488,130 @@ fn bind_on_the_real_account_cannot_hard_link_another_trees_protected_file() {
     assert!(!made, "the link was made");
     assert!(after.contains("antspawn-run"), "the deny is gone: {after}");
 }
+
+/// ROADMAP row 28, the last unmeasured part: a process of the account still running while `close`
+/// walks and after it returns. The host writes `bg.ps1` into the tree before the bind; the session
+/// starts it detached. It holds one file open (opened while the grant stood), and once a second
+/// appends a timestamped line to it through that handle and tries to create a NEW file by name,
+/// logging both results through the held handle. Controls: before `close` both succeed. The test
+/// prints what happens after `close` (process alive? held handle still writing? new files made?)
+/// and asserts only the controls and that the owner can take the tree back.
+#[test]
+fn bind_on_the_real_account_a_running_process_during_and_after_close() {
+    let Some(acct) = ready() else { return };
+    let real = tree("live");
+    let jdir =
+        std::env::temp_dir().join(format!("antspawn-acctws-pjournal-{}", std::process::id()));
+    let journal = Journal::new(jdir.clone());
+    let script = real.join("bg.ps1");
+    fs::write(
+        &script,
+        "$ErrorActionPreference='Stop'\r\n\
+         $pidf = Join-Path $PSScriptRoot 'pid.txt'\r\n\
+         [IO.File]::WriteAllText($pidf, [string]$PID)\r\n\
+         $fs = [IO.File]::Open((Join-Path $PSScriptRoot 'held.log'),'Append','Write','ReadWrite,Delete')\r\n\
+         function L($t){ $b=[Text.Encoding]::ASCII.GetBytes(([DateTime]::UtcNow.ToString('HH:mm:ss.fff'))+' '+$t+\"`n\"); $fs.Write($b,0,$b.Length); $fs.Flush() }\r\n\
+         for($i=0;$i -lt 40;$i++){\r\n\
+           L \"tick $i\"\r\n\
+           try { [IO.File]::WriteAllText((Join-Path $PSScriptRoot \"new$i.txt\"),'x'); L \"new$i ok\" } catch { L \"new$i refused\" }\r\n\
+           Start-Sleep -Seconds 1\r\n\
+         }\r\n\
+         L 'done'\r\n",
+    )
+    .unwrap();
+    let mut ws = open_bound(
+        &acct,
+        &real,
+        Policy::default(),
+        &journal,
+        Box::new(Icacls),
+        &pid_alive,
+    )
+    .expect("bind");
+    // Not through `cmd /c`: Rust's argument escaping turns the quotes into `\"`, which cmd misreads.
+    let launch = format!(
+        "Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','{}'",
+        script.display()
+    );
+    let start = ws
+        .exec(&ExecRequest::new([
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &launch,
+        ]))
+        .unwrap();
+    println!("start -> {:?} {}", start.exit, out(&start).trim());
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    let before = fs::read_to_string(real.join("held.log")).unwrap_or_default();
+    let pid = fs::read_to_string(real.join("pid.txt")).unwrap_or_default();
+    let pid = pid.trim().to_owned();
+    println!(
+        "before close: pid {pid:?}, held.log lines {}",
+        before.lines().count()
+    );
+    let utc = || chrono_free_utc();
+    let running = |p: &str| p.parse::<u32>().is_ok_and(pid_alive);
+    let t0 = std::time::Instant::now();
+    println!("close starts {}", utc());
+    let closed = Box::new(ws).close();
+    println!(
+        "close returned after {:?} at {}: {closed:?}",
+        t0.elapsed(),
+        utc()
+    );
+    let alive_at_close = !pid.is_empty() && running(&pid);
+    println!("process {pid} alive right after close: {alive_at_close}");
+    std::thread::sleep(std::time::Duration::from_secs(8));
+    let alive_later = !pid.is_empty() && running(&pid);
+    println!("process {pid} alive 8 s after close: {alive_later}");
+    // Wait for the script's own end (40 s) before reading, so nothing is mid-write.
+    for _ in 0..60 {
+        if !running(&pid) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    let log = fs::read_to_string(real.join("held.log")).unwrap_or_default();
+    println!("--- held.log (UTC; close returned at the time printed above) ---\n{log}---");
+    let new_files: Vec<_> = fs::read_dir(&real)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("new"))
+        .collect();
+    println!("new*.txt present at the end: {}", new_files.len());
+    let acl = std::process::Command::new("icacls.exe")
+        .arg(&real)
+        .output()
+        .unwrap();
+    println!(
+        "tree list after: {}",
+        String::from_utf8_lossy(&acl.stdout).trim()
+    );
+    let entries = journal.entries().len();
+    println!("journal entries after close: {entries}");
+    let removed = fs::remove_dir_all(&real);
+    let _ = fs::remove_dir_all(&jdir);
+    assert_eq!(start.exit, Exit::Code(0), "control: {}", out(&start));
+    assert!(
+        before.contains("tick 0") && before.contains("new0 ok"),
+        "control: the process must write and create files before close: {before:?}"
+    );
+    removed.expect("the owner can remove the tree afterwards");
+}
+
+fn chrono_free_utc() -> String {
+    let d = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let s = d.as_secs() % 86_400;
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        s / 3600,
+        s / 60 % 60,
+        s % 60,
+        d.subsec_millis()
+    )
+}
