@@ -61,7 +61,7 @@ fn runner_vm_name(name: &str) -> bool {
 /// One runner per VM.
 pub struct VmBackend<H: VmHost> {
     pub host: H,
-    /// Longest a runner may live (`AdapterConfig::clamp_time`).
+    /// Longest a runner may live (the adapter's `job_timeout_s`).
     pub limit: Duration,
     /// Longest the guest may take to answer after start.
     pub ready: Duration,

@@ -38,7 +38,7 @@ pub struct AccountBackend<T: AccountTask> {
     pub task: T,
     /// Pipe name the shim was told to create (a fixed argument of the registered task).
     pub pipe_name: String,
-    /// Longest a runner may live (`AdapterConfig::clamp_time`).
+    /// Longest a runner may live (the adapter's `job_timeout_s`).
     pub limit: Duration,
 }
 

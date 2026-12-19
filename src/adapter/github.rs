@@ -291,11 +291,6 @@ impl AdapterConfig {
             _ => None,
         }
     }
-
-    /// Job time granted: the spec's request, never above the configured ceiling.
-    pub fn clamp_time(&self, requested: Option<u64>) -> u64 {
-        requested.map_or(self.job_timeout_s, |t| t.clamp(1, self.job_timeout_s))
-    }
 }
 
 /// How GitHub reports an org runner group (the fields the adapter checks).
@@ -570,19 +565,6 @@ launcher = "windows-sandbox"
             assert_ne!(text, CFG, "mutation did not apply: {to}");
             assert!(AdapterConfig::from_toml(&text).is_err(), "accepted: {to}");
         }
-    }
-
-    #[test]
-    fn time_is_clamped_to_the_ceiling() {
-        let c = cfg();
-        assert_eq!(
-            (
-                c.clamp_time(None),
-                c.clamp_time(Some(60)),
-                c.clamp_time(Some(99999))
-            ),
-            (3600, 60, 3600)
-        );
     }
 
     #[test]

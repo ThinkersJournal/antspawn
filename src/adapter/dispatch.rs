@@ -136,7 +136,7 @@ pub struct WsbBackend {
     pub runner_dir: PathBuf,
     /// The guest command line that starts the runner (and its JIT-config receiver); see `runner_job_script`.
     pub start: String,
-    /// Longest a runner VM may live (`AdapterConfig::clamp_time`).
+    /// Longest a runner VM may live (the adapter's `job_timeout_s`).
     pub limit: Duration,
 }
 

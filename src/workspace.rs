@@ -219,6 +219,7 @@ pub(crate) fn walk(
 
 /// Copy `src` into the empty or absent `dst` and return the base manifest. Nothing under `src` is
 /// changed. `dst` must be empty so the manifest describes exactly what the copy holds.
+#[cfg(test)]
 pub fn copy_in(src: &Path, dst: &Path, policy: &Policy) -> Result<Manifest, WorkspaceError> {
     fs::create_dir_all(dst).map_err(|e| io(dst, e))?;
     if fs::read_dir(dst).map_err(|e| io(dst, e))?.next().is_some() {
@@ -303,6 +304,7 @@ impl ChangeSet {
 }
 
 /// Compare the working copy to `base`. A reparse point in the copy is an error.
+#[cfg(test)]
 pub fn diff(base: &Manifest, work: &Path) -> Result<ChangeSet, WorkspaceError> {
     let mut cs = ChangeSet::default();
     let mut seen = BTreeSet::new();
