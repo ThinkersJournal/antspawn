@@ -38,7 +38,7 @@ pub struct AccountBackend<T: AccountTask> {
     pub task: T,
     /// Pipe name the shim was told to create (a fixed argument of the registered task).
     pub pipe_name: String,
-    /// Longest a runner may live (`AdapterConfig::clamp_time`).
+    /// Longest a runner may live (the adapter's `job_timeout_s`).
     pub limit: Duration,
 }
 
@@ -197,24 +197,30 @@ pub struct PerGroupAccountBackend {
     pub poll: Duration,
 }
 
-impl RunnerBackend for PerGroupAccountBackend {
-    fn run_one(
-        &self,
-        group: &RunnerGroup,
-        started: &mut dyn FnMut(&str) -> Result<(), String>,
-    ) -> Result<String, String> {
+impl PerGroupAccountBackend {
+    /// The backend for one group's task and pipe, with this backend's limit.
+    fn backend_for(&self, group: &RunnerGroup) -> Result<AccountBackend<SchtasksTask>, String> {
         let (Some(task), Some(pipe)) = (&group.task, &group.pipe) else {
             return Err(format!("group `{}` has no task or pipe", group.name));
         };
-        AccountBackend {
+        Ok(AccountBackend {
             task: SchtasksTask {
                 name: task.clone(),
                 poll: self.poll,
             },
             pipe_name: pipe.clone(),
             limit: self.limit,
-        }
-        .run_one(group, started)
+        })
+    }
+}
+
+impl RunnerBackend for PerGroupAccountBackend {
+    fn run_one(
+        &self,
+        group: &RunnerGroup,
+        started: &mut dyn FnMut(&str) -> Result<(), String>,
+    ) -> Result<String, String> {
+        self.backend_for(group)?.run_one(group, started)
     }
 }
 
@@ -241,6 +247,7 @@ mod tests {
     #[derive(Default)]
     struct FakeTask {
         calls: Mutex<Vec<&'static str>>,
+        waited: Mutex<Option<Duration>>,
         fail_start: bool,
     }
     impl AccountTask for std::sync::Arc<FakeTask> {
@@ -255,7 +262,8 @@ mod tests {
         fn end(&self) {
             self.calls.lock().unwrap().push("end");
         }
-        fn wait(&self, _: Duration) -> Result<String, String> {
+        fn wait(&self, limit: Duration) -> Result<String, String> {
+            *self.waited.lock().unwrap() = Some(limit);
             self.calls.lock().unwrap().push("wait");
             Ok("task ended (Ready)".into())
         }
@@ -293,6 +301,29 @@ mod tests {
         assert_eq!(out, Ok("task ended (Ready)".into()));
         assert_eq!(got, ["ghr-pipe"]);
         assert_eq!(*task.calls.lock().unwrap(), ["start", "wait"]);
+    }
+
+    #[test]
+    fn the_wait_is_given_the_job_time_ceiling() {
+        let task = std::sync::Arc::new(FakeTask::default());
+        let b = AccountBackend {
+            limit: Duration::from_secs(77),
+            ..backend(&task)
+        };
+        b.run_one(&group(), &mut |_| Ok(())).unwrap();
+        assert_eq!(*task.waited.lock().unwrap(), Some(Duration::from_secs(77)));
+    }
+
+    #[test]
+    fn the_per_group_backend_carries_its_ceiling_to_each_runner() {
+        let b = PerGroupAccountBackend {
+            limit: Duration::from_secs(77),
+            poll: Duration::from_secs(1),
+        };
+        assert_eq!(
+            b.backend_for(&group()).unwrap().limit,
+            Duration::from_secs(77)
+        );
     }
 
     #[test]

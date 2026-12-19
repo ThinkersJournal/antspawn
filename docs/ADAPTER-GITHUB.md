@@ -43,9 +43,8 @@ a setting we do not manage and the check does not treat as an error, but the rep
 
 ## Job timeout
 
-`job_timeout_s` (config, 1 to 21600) is the ceiling for every job. `clamp_time(spec.limits.time_s)` grants the
-spec's request up to that ceiling and defaults to it. It becomes the job's `limits.time_s`, which the launcher
-enforces. Workflows should also set `timeout-minutes` so GitHub marks the job failed; the adapter does not
+`job_timeout_s` (config, 1 to 21600) is the longest any runner may live: each backend waits at most that long
+and then ends the runner. A job cannot ask for another time. Workflows should also set `timeout-minutes` so GitHub marks the job failed; the adapter does not
 depend on it.
 
 ## When minting fails

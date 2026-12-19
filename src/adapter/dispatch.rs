@@ -136,8 +136,55 @@ pub struct WsbBackend {
     pub runner_dir: PathBuf,
     /// The guest command line that starts the runner (and its JIT-config receiver); see `runner_job_script`.
     pub start: String,
-    /// Longest a runner VM may live (`AdapterConfig::clamp_time`).
+    /// Longest a runner VM may live (the adapter's `job_timeout_s`).
     pub limit: Duration,
+}
+
+/// What [`WsbBackend`] needs of a runner sandbox, so the limit it passes can be tested without one.
+#[cfg(any(windows, test))]
+trait RunnerSandbox: Sized {
+    fn run(
+        &mut self,
+        limit: Option<Duration>,
+        started: &mut dyn FnMut(&str) -> Result<(), crate::launcher::LaunchError>,
+    ) -> Result<crate::launcher::Exit, crate::launcher::LaunchError>;
+    fn destroy(self) -> Result<(), crate::launcher::LaunchError>;
+}
+
+#[cfg(windows)]
+impl RunnerSandbox for crate::launchers::windows_sandbox::RunnerVm {
+    fn run(
+        &mut self,
+        limit: Option<Duration>,
+        started: &mut dyn FnMut(&str) -> Result<(), crate::launcher::LaunchError>,
+    ) -> Result<crate::launcher::Exit, crate::launcher::LaunchError> {
+        crate::launchers::windows_sandbox::RunnerVm::run(self, limit, started)
+    }
+    fn destroy(self) -> Result<(), crate::launcher::LaunchError> {
+        crate::launchers::windows_sandbox::RunnerVm::destroy(self)
+    }
+}
+
+/// Run `vm` for at most `limit`, then always destroy it.
+#[cfg(any(windows, test))]
+fn run_sandbox<V: RunnerSandbox>(
+    mut vm: V,
+    limit: Duration,
+    started: &mut dyn FnMut(&str) -> Result<(), String>,
+) -> Result<String, String> {
+    use crate::launcher::LaunchError;
+    let ran = vm.run(Some(limit), &mut |id| {
+        started(id).map_err(LaunchError::Other)
+    });
+    let summary = ran
+        .map(|exit| format!("{exit:?}"))
+        .map_err(|e| e.to_string());
+    let destroyed = vm.destroy().map_err(|e| e.to_string());
+    match (summary, destroyed) {
+        (Ok(s), Ok(())) => Ok(s),
+        (Ok(s), Err(d)) => Err(format!("runner ended ({s}) but destroy failed: {d}")),
+        (Err(e), _) => Err(e),
+    }
 }
 
 #[cfg(windows)]
@@ -147,23 +194,10 @@ impl RunnerBackend for WsbBackend {
         _group: &RunnerGroup,
         started: &mut dyn FnMut(&str) -> Result<(), String>,
     ) -> Result<String, String> {
-        use crate::launcher::LaunchError;
         use crate::launchers::windows_sandbox::RunnerVm;
 
-        let mut vm =
-            RunnerVm::provision(&self.runner_dir, &self.start).map_err(|e| e.to_string())?;
-        let ran = vm.run(Some(self.limit), &mut |id| {
-            started(id).map_err(LaunchError::Other)
-        });
-        let summary = ran
-            .map(|exit| format!("{exit:?}"))
-            .map_err(|e| e.to_string());
-        let destroyed = vm.destroy().map_err(|e| e.to_string());
-        match (summary, destroyed) {
-            (Ok(s), Ok(())) => Ok(s),
-            (Ok(s), Err(d)) => Err(format!("runner ended ({s}) but destroy failed: {d}")),
-            (Err(e), _) => Err(e),
-        }
+        let vm = RunnerVm::provision(&self.runner_dir, &self.start).map_err(|e| e.to_string())?;
+        run_sandbox(vm, self.limit, started)
     }
 }
 
@@ -325,5 +359,34 @@ mod tests {
         gate.send(()).unwrap();
         d.join();
         assert!(!format!("{:?}", d.take_outcomes()).contains("SECRET-JIT"));
+    }
+
+    #[test]
+    fn the_sandbox_runner_is_given_the_job_time_ceiling_and_always_destroyed() {
+        struct FakeVm(std::rc::Rc<std::cell::RefCell<(Option<Duration>, bool)>>);
+        impl RunnerSandbox for FakeVm {
+            fn run(
+                &mut self,
+                limit: Option<Duration>,
+                _: &mut dyn FnMut(&str) -> Result<(), crate::launcher::LaunchError>,
+            ) -> Result<crate::launcher::Exit, crate::launcher::LaunchError> {
+                self.0.borrow_mut().0 = limit;
+                Ok(crate::launcher::Exit::Code(0))
+            }
+            fn destroy(self) -> Result<(), crate::launcher::LaunchError> {
+                self.0.borrow_mut().1 = true;
+                Ok(())
+            }
+        }
+        let seen = std::rc::Rc::new(std::cell::RefCell::new((None, false)));
+        let out = run_sandbox(FakeVm(seen.clone()), Duration::from_secs(77), &mut |_| {
+            Ok(())
+        });
+        assert!(out.is_ok(), "{out:?}");
+        assert_eq!(
+            *seen.borrow(),
+            (Some(Duration::from_secs(77)), true),
+            "the runner's lifetime is the ceiling, and the sandbox is destroyed"
+        );
     }
 }

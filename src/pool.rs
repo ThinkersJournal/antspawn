@@ -207,7 +207,7 @@ impl AccountPool {
     /// Lease an account and open a session on it (`root` as for [`Launcher::open_session_in`]).
     ///
     /// The account is chosen here, so a workspace `bind` cannot know whom to grant before this call:
-    /// [`LeasedSession::principal`] says who was leased, and wiring the grant to it is a later slice.
+    /// the session does not report who was leased yet (a `principal` getter was removed as unused), and wiring the grant to it is a later slice.
     pub fn open_session_in(&self, root: Option<&Path>) -> Result<LeasedSession, LaunchError> {
         let lease = self.pool.acquire()?;
         let launcher = Account::with_identity(
@@ -217,7 +217,7 @@ impl AccountPool {
         let inner = launcher.open_session_in(root)?;
         Ok(LeasedSession {
             inner: Some(inner),
-            lease,
+            _lease: lease,
         })
     }
 }
@@ -225,15 +225,11 @@ impl AccountPool {
 /// A session on a leased account. The account is released after the session is gone.
 pub struct LeasedSession {
     inner: Option<Box<dyn Session>>,
-    lease: Lease,
+    /// Held, never read: dropping it releases the account after the session is gone.
+    _lease: Lease,
 }
 
 impl LeasedSession {
-    /// The account this session runs as.
-    pub fn principal(&self) -> &str {
-        &self.lease.identity.account
-    }
-
     fn session(&mut self) -> Result<&mut Box<dyn Session>, LaunchError> {
         self.inner
             .as_mut()

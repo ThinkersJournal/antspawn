@@ -61,7 +61,7 @@ fn runner_vm_name(name: &str) -> bool {
 /// One runner per VM.
 pub struct VmBackend<H: VmHost> {
     pub host: H,
-    /// Longest a runner may live (`AdapterConfig::clamp_time`).
+    /// Longest a runner may live (the adapter's `job_timeout_s`).
     pub limit: Duration,
     /// Longest the guest may take to answer after start.
     pub ready: Duration,
@@ -542,6 +542,7 @@ mod tests {
     struct Fake {
         calls: Arc<Mutex<Vec<String>>>,
         secrets: Arc<Mutex<Vec<String>>>,
+        limits: Arc<Mutex<Vec<(&'static str, Duration)>>>,
         fail_at: Option<&'static str>,
         destroy_fails: bool,
     }
@@ -575,10 +576,12 @@ mod tests {
                 .push(secret.expose().to_string());
             self.step("provision", vm)
         }
-        fn wait_ready(&self, vm: &str, _: Duration) -> Result<(), String> {
+        fn wait_ready(&self, vm: &str, limit: Duration) -> Result<(), String> {
+            self.limits.lock().unwrap().push(("ready", limit));
             self.step("ready", vm)
         }
-        fn wait_end(&self, vm: &str, _: Duration) -> Result<String, String> {
+        fn wait_end(&self, vm: &str, limit: Duration) -> Result<String, String> {
+            self.limits.lock().unwrap().push(("end", limit));
             self.step("end", vm).map(|()| "runner ended".into())
         }
         fn destroy(&self, vm: &str) -> Result<(), String> {
@@ -637,6 +640,22 @@ mod tests {
         );
         assert_eq!(told, [vm]);
         assert!(valid_vm_id(vm));
+    }
+
+    #[test]
+    fn the_runner_is_given_the_job_time_ceiling_and_the_ready_wait_its_own_limit() {
+        let f = Fake::default();
+        let limits = f.limits.clone();
+        let (b, _) = backend(f);
+        b.run_one(&group(), &mut |_| Ok(())).unwrap();
+        assert_eq!(
+            *limits.lock().unwrap(),
+            [
+                ("ready", Duration::from_secs(30)),
+                ("end", Duration::from_secs(60))
+            ],
+            "the runner's lifetime is the ceiling the backend was built with"
+        );
     }
 
     #[test]

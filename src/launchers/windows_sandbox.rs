@@ -133,13 +133,6 @@ impl RunnerVm {
         self.0.run_hooked(limit, started)
     }
 
-    /// Copy the guest's `trace.log` and `cmd.log` into `results`.
-    pub fn collect_logs(&mut self, results: &Path) -> Result<(), LaunchError> {
-        let spec = JobSpec::from_toml("[job]\nname = \"runner\"\ncmd = [\"runner\"]\n")
-            .expect("static spec");
-        Environment::collect(&mut self.0, &spec, results)
-    }
-
     pub fn destroy(self) -> Result<(), LaunchError> {
         Box::new(self.0).destroy()
     }

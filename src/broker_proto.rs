@@ -617,7 +617,7 @@ mod tests {
             Err(Refusal::Rate)
         );
         // a new connection from the same account does not get a fresh window
-        l.disconnect(1);
+        let _ = l.disconnect(1); // the released ids are not the point here: the rate window is
         assert_eq!(
             l.try_create(9, "S-A", "antspawn-a4", at(3)),
             Err(Refusal::Rate)

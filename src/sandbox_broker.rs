@@ -119,7 +119,7 @@ impl<D: SandboxDriver> SandboxBroker<D> {
             }
             Err(e) => {
                 // Nothing is known to be running, so nothing is held; the failure is the answer.
-                self.ledger.remove(&name);
+                let _ = self.ledger.remove(&name); // never recorded is fine: nothing is held
                 err(format!("start failed: {e}"))
             }
         }
@@ -129,7 +129,7 @@ impl<D: SandboxDriver> SandboxBroker<D> {
         if let Err(r) = self.ledger.authorize(conn, vm) {
             return err(refusal(&r));
         }
-        self.ledger.remove(vm);
+        let _ = self.ledger.remove(vm); // already forgotten is fine: the destroy below is what matters
         self.destroy(vm);
         if self.pending.iter().any(|p| p == vm) {
             err("stop failed; it will be retried and no other sandbox starts until it succeeds")
@@ -249,7 +249,7 @@ mod tests {
     fn a_start_gives_the_driver_only_the_offered_profile_name() {
         let w = Fake::default();
         let mut b = broker(&w);
-        started(b.handle(1, "S-1-5-21-1", &start(), T0));
+        let _ = started(b.handle(1, "S-1-5-21-1", &start(), T0));
         assert_eq!(w.0.borrow().calls, vec!["start default".to_string()]);
     }
 
@@ -281,7 +281,7 @@ mod tests {
     fn one_sandbox_at_a_time_even_for_another_account() {
         let w = Fake::default();
         let mut b = broker(&w);
-        started(b.handle(1, "S-1-5-21-1", &start(), T0));
+        let _ = started(b.handle(1, "S-1-5-21-1", &start(), T0));
         let r = b.handle(2, "S-1-5-21-2", &start(), T0);
         assert!(
             matches!(&r, Response::Error { message } if message.contains("busy")),
@@ -294,10 +294,10 @@ mod tests {
     fn a_disconnect_stops_the_sandbox_and_frees_the_slot() {
         let w = Fake::default();
         let mut b = broker(&w);
-        started(b.handle(1, "S-1-5-21-1", &start(), T0));
+        let _ = started(b.handle(1, "S-1-5-21-1", &start(), T0));
         b.disconnect(1);
         assert!(w.0.borrow().running.is_empty());
-        started(b.handle(2, "S-1-5-21-2", &start(), T0));
+        let _ = started(b.handle(2, "S-1-5-21-2", &start(), T0));
     }
 
     #[test]
@@ -323,7 +323,7 @@ mod tests {
         let r = b.handle(1, "S-1-5-21-1", &start(), T0);
         assert!(matches!(&r, Response::Error { message } if message.contains("start failed")));
         w.0.borrow_mut().fail_start = false;
-        started(b.handle(1, "S-1-5-21-1", &start(), T0));
+        let _ = started(b.handle(1, "S-1-5-21-1", &start(), T0));
     }
 
     #[test]
@@ -341,14 +341,14 @@ mod tests {
         b.tick(T0);
         assert_eq!(b.pending(), 0);
         assert!(w.0.borrow().running.is_empty());
-        started(b.handle(2, "S-1-5-21-2", &start(), T0));
+        let _ = started(b.handle(2, "S-1-5-21-2", &start(), T0));
     }
 
     #[test]
     fn a_sandbox_past_its_lifetime_is_stopped_by_tick() {
         let w = Fake::default();
         let mut b = broker(&w);
-        started(b.handle(1, "S-1-5-21-1", &start(), T0));
+        let _ = started(b.handle(1, "S-1-5-21-1", &start(), T0));
         b.tick(Limits::default().max_lifetime + Duration::from_secs(1));
         assert!(w.0.borrow().running.is_empty());
     }

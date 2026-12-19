@@ -12,7 +12,7 @@
 //!   sets it, and is taken off the bus once the guest has answered with it;
 //! * is used only for PowerShell Direct to that one guest.
 //!
-//! The pilot/build tooling still uses the old fixed build password (`guest_credential`); that file never runs a job.
+//! Every guest gets a fresh password per VM.
 
 use std::path::{Path, PathBuf};
 
