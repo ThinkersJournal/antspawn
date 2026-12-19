@@ -141,6 +141,7 @@ pub struct WsbBackend {
 }
 
 /// What [`WsbBackend`] needs of a runner sandbox, so the limit it passes can be tested without one.
+#[cfg(any(windows, test))]
 trait RunnerSandbox: Sized {
     fn run(
         &mut self,
@@ -165,6 +166,7 @@ impl RunnerSandbox for crate::launchers::windows_sandbox::RunnerVm {
 }
 
 /// Run `vm` for at most `limit`, then always destroy it.
+#[cfg(any(windows, test))]
 fn run_sandbox<V: RunnerSandbox>(
     mut vm: V,
     limit: Duration,
