@@ -454,6 +454,20 @@ fn connect_upstream(host: &str, policy: &Policy) -> Result<TcpStream, Reason> {
     Err(Reason::Unreachable)
 }
 
+/// Count one more open tunnel unless `max` are already open; `true` when it was admitted (the caller later subtracts it).
+fn admit(open: &AtomicUsize, max: usize) -> bool {
+    if open.fetch_add(1, Ordering::SeqCst) >= max {
+        open.fetch_sub(1, Ordering::SeqCst);
+        return false;
+    }
+    true
+}
+
+/// The guest's first TLS record, when it names `host` (the SNI check); `None` when it is missing, cut short or names another host.
+fn first_record_for(guest: &mut TcpStream, host: &str) -> Option<Vec<u8>> {
+    read_record(guest).filter(|rec| sni_matches(host, rec))
+}
+
 fn handle(mut guest: TcpStream, cfg: &Listener, open: &AtomicUsize) {
     let peer = guest
         .peer_addr()
@@ -476,8 +490,7 @@ fn handle(mut guest: TcpStream, cfg: &Listener, open: &AtomicUsize) {
             return;
         }
     };
-    if open.fetch_add(1, Ordering::SeqCst) >= cfg.max_tunnels {
-        open.fetch_sub(1, Ordering::SeqCst);
+    if !admit(open, cfg.max_tunnels) {
         refuse(&mut guest, Reason::Busy, &host, ALLOWED_PORT);
         return;
     }
@@ -502,9 +515,9 @@ fn handle(mut guest: TcpStream, cfg: &Listener, open: &AtomicUsize) {
             open.fetch_sub(1, Ordering::SeqCst);
             return;
         }
-        match read_record(&mut guest) {
-            Some(rec) if sni_matches(&host, &rec) => Some(rec),
-            _ => {
+        match first_record_for(&mut guest, &host) {
+            Some(rec) => Some(rec),
+            None => {
                 (cfg.log)(deny_line(
                     now(),
                     &cfg.group,
@@ -972,7 +985,17 @@ mod tests {
 
     /// A minimal TLS 1.2 ClientHello record naming `sni` (or no server_name extension when `None`).
     fn hello(sni: Option<&str>) -> Vec<u8> {
+        hello_padded(sni, 0)
+    }
+
+    /// As `hello`, with an unrelated extension of `pad` bytes first (so the handshake length needs its second byte).
+    fn hello_padded(sni: Option<&str>, pad: usize) -> Vec<u8> {
         let mut ext = Vec::new();
+        if pad > 0 {
+            ext.extend([0xffu8, 0x01]);
+            ext.extend((pad as u16).to_be_bytes());
+            ext.extend(vec![0u8; pad]);
+        }
         if let Some(n) = sni {
             let mut entry = vec![0u8];
             entry.extend((n.len() as u16).to_be_bytes());
@@ -1062,5 +1085,300 @@ mod tests {
             probe(addr, Duration::from_secs(5)),
             Probe::Wrong(_)
         ));
+    }
+    // ---- mutation-run additions (egress.rs, cargo-mutants 27.1.0): each pins a case the first run missed ----
+
+    #[test]
+    fn the_size_limits_are_what_the_docs_say() {
+        assert_eq!(MAX_HEAD, 8192);
+        assert_eq!(MAX_HELLO, 16384);
+    }
+
+    #[test]
+    fn a_wildcard_with_a_bad_name_under_it_is_refused_even_when_it_has_a_dot() {
+        for bad in [
+            "*.a..com",
+            "*.-a.com",
+            "*.a-.com",
+            "*.bad_name.com",
+            "*.localhost",
+        ] {
+            assert!(Pattern::parse(bad).is_err(), "{bad} was accepted");
+        }
+        // control: a good one is accepted
+        assert_eq!(
+            Pattern::parse("*.Example.com").unwrap(),
+            Pattern::Under("example.com".into())
+        );
+    }
+
+    #[test]
+    fn a_wildcard_needs_a_whole_label_in_front() {
+        let u = Pattern::Under("example.com".into());
+        assert!(u.matches("a.example.com"));
+        assert!(!u.matches("example.com"));
+        assert!(!u.matches(".example.com"), "an empty label matched");
+        assert!(!u.matches("xexample.com"));
+    }
+
+    #[test]
+    fn host_name_limits_are_exact() {
+        let long = |last: usize| {
+            format!(
+                "{}.{}.{}.{}",
+                "a".repeat(63),
+                "a".repeat(63),
+                "a".repeat(63),
+                "b".repeat(last)
+            )
+        };
+        assert_eq!(long(61).len(), 253);
+        assert!(valid_name(&long(61)), "253 bytes is allowed");
+        assert!(!valid_name(&long(62)), "254 bytes is not");
+        assert!(
+            valid_name(&format!("{}.com", "a".repeat(63))),
+            "a 63-byte label is allowed"
+        );
+        assert!(
+            !valid_name(&format!("{}.com", "a".repeat(64))),
+            "a 64-byte label is not"
+        );
+        for bad in [
+            "", "nodot", "a..com", ".a.com", "a.com.", "-a.com", "a-.com", "a.-b.com", "a.b-.com",
+            "1.2.3.4", "a_b.com", "a b.com",
+        ] {
+            assert!(!valid_name(bad), "{bad:?} was accepted");
+        }
+        for good in [
+            "a.com",
+            "a-b.example.com",
+            "1a.com",
+            "xn--bcher-kva.example",
+        ] {
+            assert!(valid_name(good), "{good:?} was refused");
+        }
+    }
+
+    #[test]
+    fn every_private_or_special_address_class_is_refused_on_its_own() {
+        for bad in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.1.1",
+            "0.0.0.0",
+            "255.255.255.255",
+            "224.0.0.1",
+            "0.1.2.3",
+            "100.64.0.1",
+            "100.127.255.255",
+            "::1",
+            "::",
+            "ff02::1",
+            "fc00::1",
+            "fd12::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+        ] {
+            assert!(
+                !public_address(bad.parse().unwrap()),
+                "{bad} counted as public"
+            );
+        }
+        for good in [
+            "8.8.8.8",
+            "1.1.1.1",
+            "100.63.255.255",
+            "100.128.0.0",
+            "2001:4860:4860::8888",
+            "::ffff:8.8.8.8",
+            "fec0::1",
+            "fe7f::1",
+        ] {
+            assert!(
+                public_address(good.parse().unwrap()),
+                "{good} counted as private"
+            );
+        }
+    }
+
+    #[test]
+    fn the_clock_is_the_real_one_and_a_listener_debug_names_its_group() {
+        assert!(now() > 1_700_000_000, "now() = {}", now());
+        let (log, _) = collect();
+        let l = Listener {
+            group: "g-debug".into(),
+            policy: pol(),
+            log,
+            max_tunnels: 3,
+            idle: Duration::from_secs(1),
+            check_sni: false,
+        };
+        let d = format!("{l:?}");
+        assert!(
+            d.contains("Listener") && d.contains("g-debug") && d.contains("max_tunnels: 3"),
+            "{d}"
+        );
+    }
+
+    /// A connected pair of local sockets: what the second one reads is what the first one wrote.
+    fn pair(write: &[u8]) -> TcpStream {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut w = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (r, _) = l.accept().unwrap();
+        r.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        w.write_all(write).unwrap();
+        w.shutdown(std::net::Shutdown::Write).unwrap();
+        r
+    }
+
+    #[test]
+    fn a_head_is_read_up_to_exactly_the_limit() {
+        let head = |n: usize| {
+            let mut v = b"CONNECT a.com:443 HTTP/1.1\r\nX: ".to_vec();
+            v.resize(n - 4, b'a');
+            v.extend(b"\r\n\r\n");
+            v
+        };
+        assert_eq!(
+            read_head(&mut pair(&head(MAX_HEAD))).map(|h| h.len()),
+            Some(MAX_HEAD)
+        );
+        assert_eq!(
+            read_head(&mut pair(&head(MAX_HEAD + 1))),
+            None,
+            "one byte over the limit was read"
+        );
+        assert_eq!(
+            read_head(&mut pair(b"CONNECT a.com:443 HTTP/1.1\r\n")),
+            None,
+            "a head that never ends"
+        );
+    }
+
+    #[test]
+    fn a_tls_record_is_read_whole_and_a_record_we_cannot_judge_comes_back_as_its_header() {
+        let rec = |kind: u8, len: usize, body: usize| {
+            let mut v = vec![kind, 3, 1];
+            v.extend((len as u16).to_be_bytes());
+            v.extend(vec![7u8; body]);
+            v
+        };
+        let whole = rec(0x16, 40, 40);
+        assert_eq!(read_record(&mut pair(&whole)), Some(whole.clone()));
+        let one = rec(0x16, 1, 1);
+        assert_eq!(
+            read_record(&mut pair(&one)),
+            Some(one.clone()),
+            "a one-byte body"
+        );
+        let at_limit = rec(0x16, MAX_HELLO, MAX_HELLO);
+        assert_eq!(
+            read_record(&mut pair(&at_limit)),
+            Some(at_limit.clone()),
+            "exactly MAX_HELLO"
+        );
+        // judged by the caller as a refusal: only the 5 header bytes come back
+        for (what, r) in [
+            ("over the limit", rec(0x16, MAX_HELLO + 1, MAX_HELLO + 1)),
+            ("a zero length", rec(0x16, 0, 0)),
+            ("not a handshake", rec(0x17, 40, 40)),
+        ] {
+            assert_eq!(read_record(&mut pair(&r)), Some(r[..5].to_vec()), "{what}");
+        }
+        // cut short: nothing
+        assert_eq!(read_record(&mut pair(&whole[..20])), None);
+        assert_eq!(read_record(&mut pair(&whole[..3])), None);
+    }
+
+    #[test]
+    fn a_long_hello_and_a_lying_length_are_read_by_all_three_length_bytes() {
+        let big = hello_padded(Some("api.github.com"), 400);
+        assert!(big.len() > 256 + 9);
+        assert_eq!(
+            parse_sni(&big).as_deref(),
+            Some("api.github.com"),
+            "a handshake over 255 bytes"
+        );
+        // the handshake length's top byte set: the length overruns the record, so no name
+        let mut lying = hello(Some("api.github.com"));
+        lying[6] = 1;
+        assert_eq!(parse_sni(&lying), None);
+        // its middle byte set the same way: far longer than the record
+        let mut lying2 = hello(Some("api.github.com"));
+        lying2[7] = 0xff;
+        assert_eq!(parse_sni(&lying2), None);
+    }
+
+    #[test]
+    fn the_first_record_must_name_the_connect_host_and_tunnels_stop_at_the_limit() {
+        let ok = hello(Some("api.github.com"));
+        assert_eq!(
+            first_record_for(&mut pair(&ok), "api.github.com"),
+            Some(ok.clone())
+        );
+        assert_eq!(
+            first_record_for(&mut pair(&ok), "github.com"),
+            None,
+            "another host's name"
+        );
+        assert_eq!(
+            first_record_for(&mut pair(&hello(None)), "api.github.com"),
+            None,
+            "no name"
+        );
+        assert_eq!(
+            first_record_for(&mut pair(b"GET / HTTP/1.1\r\n\r\n"), "api.github.com"),
+            None
+        );
+
+        let open = AtomicUsize::new(0);
+        assert!(admit(&open, 2));
+        assert!(admit(&open, 2));
+        assert!(!admit(&open, 2), "a third tunnel was admitted");
+        assert_eq!(
+            open.load(Ordering::SeqCst),
+            2,
+            "a refused tunnel was counted"
+        );
+        open.fetch_sub(1, Ordering::SeqCst);
+        assert!(admit(&open, 2), "a freed place was not reusable");
+        assert!(
+            !admit(&AtomicUsize::new(0), 0),
+            "a limit of 0 admits nothing"
+        );
+    }
+
+    #[test]
+    fn the_relay_counts_every_chunk_it_moves() {
+        let a = TcpListener::bind("127.0.0.1:0").unwrap();
+        let b = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (aa, ba) = (a.local_addr().unwrap(), b.local_addr().unwrap());
+        let payload = vec![9u8; 40_000];
+        let p2 = payload.clone();
+        let sender = std::thread::spawn(move || {
+            let mut g = TcpStream::connect(aa).unwrap();
+            g.write_all(&p2).unwrap();
+            g.shutdown(std::net::Shutdown::Write).unwrap();
+        });
+        let sink = std::thread::spawn(move || {
+            let (mut c, _) = b.accept().unwrap();
+            let mut got = Vec::new();
+            c.read_to_end(&mut got).unwrap();
+            got.len()
+        });
+        let (from, _) = a.accept().unwrap();
+        let to = TcpStream::connect(ba).unwrap();
+        let n = Arc::new(Mutex::new(0u64));
+        relay(from, to, n.clone());
+        sender.join().unwrap();
+        assert_eq!(sink.join().unwrap(), 40_000);
+        assert_eq!(
+            *n.lock().unwrap(),
+            40_000,
+            "the counter did not add each chunk"
+        );
     }
 }

@@ -224,9 +224,9 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
 name = "configurant"
-version = "0.14.8"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63f85a1e010830932e8ec2b9bbf2dafc0990fdcc11e1bf9c64289541171a345e"
+checksum = "0fca107acfcf8e1d5b18a62c3ff58379074e0e0c9f9af7bf2e4bb29d1f2d3da6"
 dependencies = [
  "clap",
  "redactant",
@@ -531,9 +531,9 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "redactant"
-version = "0.1.17"
+version = "0.1.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de88d3a0d5dbaf8263b6edc0d7239b3a7f2936d6b9d2577995c0cf92149fd114"
+checksum = "e66e9305440f1ae735527f69a44b9a1da831987cf84b52f50be1a1b5502feb95"
 dependencies = [
  "hmac",
  "sha2",
