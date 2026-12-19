@@ -233,10 +233,15 @@ impl<K: KeyProvider> HttpGithub<K> {
         let pem = self.keys.load()?;
         let jwt = app_jwt(self.app_id, &pem, now)?;
         drop(pem);
+        self.exchange_with(&jwt)
+    }
+
+    /// The exchange itself: `POST /app/installations/{id}/access_tokens` with an already-signed App JWT.
+    fn exchange_with(&self, jwt: &Secret) -> Result<serde_json::Value, MintError> {
         let reply = self.send(
             "POST",
             &format!("/app/installations/{}/access_tokens", self.installation_id),
-            &jwt,
+            jwt,
             Some("{}".into()),
         )?;
         if reply.status == 401 || reply.status == 403 && !reply.quota_exhausted {
@@ -249,14 +254,7 @@ impl<K: KeyProvider> HttpGithub<K> {
     /// Names and levels only: the token in the same answer is dropped unread.
     pub fn installation_permissions(&self) -> Result<Vec<(String, String)>, MintError> {
         let v = self.exchange((self.now)())?;
-        let mut out: Vec<(String, String)> = v["permissions"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(k, l)| Some((k.clone(), l.as_str()?.to_owned())))
-            .collect();
-        out.sort();
-        Ok(out)
+        Ok(permissions_of(&v))
     }
 
     /// The installation token, exchanged from a fresh App JWT when absent or near expiry.
@@ -381,6 +379,18 @@ impl<K: KeyProvider> HttpGithub<K> {
         )
         .map(|_| ())
     }
+}
+
+/// `name -> level` pairs from a token exchange's `permissions` object, sorted; anything that is not a string level is skipped.
+fn permissions_of(v: &serde_json::Value) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = v["permissions"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, l)| Some((k.clone(), l.as_str()?.to_owned())))
+        .collect();
+    out.sort();
+    out
 }
 
 /// Pages of 100 read per listing; anything beyond waits for a later tick.
@@ -749,9 +759,32 @@ mod tests {
             let mut seen = Vec::new();
             for (status, body) in replies {
                 let (mut s, _) = l.accept().unwrap();
+                // read the head and then the whole body (a client that has unread bytes left gets a reset, not our answer)
+                let mut got = Vec::new();
                 let mut buf = [0u8; 4096];
-                let n = s.read(&mut buf).unwrap();
-                seen.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                loop {
+                    let n = s.read(&mut buf).unwrap();
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got).into_owned();
+                    let Some(end) = text.find("\r\n\r\n") else {
+                        if n == 0 {
+                            break;
+                        }
+                        continue;
+                    };
+                    let want = text[..end]
+                        .to_lowercase()
+                        .lines()
+                        .find_map(|l| {
+                            l.strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if got.len() >= end + 4 + want || n == 0 {
+                        break;
+                    }
+                }
+                seen.push(String::from_utf8_lossy(&got).into_owned());
                 let _ = write!(
                     s,
                     "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -810,6 +843,91 @@ mod tests {
         assert!(head.contains("authorization: bearer tok123"), "{head}");
         assert!(head.contains("x-github-api-version: 2022-11-28"), "{head}");
         assert!(head.contains("user-agent: antspawn/"), "{head}");
+    }
+
+    fn seeded(url: &str) -> HttpGithub<NoKey> {
+        let api = HttpGithub::with_base(url, 1, 2, NoKey, || 1_000);
+        *api.token.lock().unwrap() = Some((Secret::new("tok123".into()), 1_000 + 3_000));
+        api
+    }
+
+    #[test]
+    fn delete_runner_sends_a_delete_for_that_runner_and_accepts_204() {
+        let (url, h) = serve(vec![(204, "")]);
+        seeded(&url).delete_runner("o", 42).unwrap();
+        let head = h.join().unwrap().remove(0);
+        assert!(
+            head.starts_with("DELETE /orgs/o/actions/runners/42 "),
+            "{head}"
+        );
+        assert!(
+            head.to_lowercase().contains("authorization: bearer tok123"),
+            "{head}"
+        );
+    }
+
+    #[test]
+    fn delete_runner_reports_a_refusal_and_an_expired_token() {
+        let (url, h) = serve(vec![
+            (404, r#"{"message":"Not Found"}"#),
+            (401, r#"{"message":"Bad credentials"}"#),
+        ]);
+        let api = seeded(&url);
+        let e = api.delete_runner("o", 42).unwrap_err();
+        assert!(matches!(e, MintError::Rejected(_)), "{e}");
+        assert_eq!(api.delete_runner("o", 43).unwrap_err(), MintError::Auth);
+        assert_eq!(h.join().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_token_exchange_posts_to_the_installation_with_the_app_jwt() {
+        let (url, h) = serve(vec![(
+            201,
+            r#"{"token":"ghs_x","permissions":{"metadata":"read","administration":"write","n":3}}"#,
+        )]);
+        let api = HttpGithub::with_base(&url, 1, 2, NoKey, || 1_000);
+        let v = api.exchange_with(&Secret::new("jwt1".into())).unwrap();
+        let head = h.join().unwrap().remove(0);
+        assert!(
+            head.starts_with("POST /app/installations/2/access_tokens "),
+            "{head}"
+        );
+        assert!(
+            head.to_lowercase().contains("authorization: bearer jwt1"),
+            "{head}"
+        );
+        // names and levels only, sorted; a non-string level (`n`) is skipped
+        assert_eq!(
+            permissions_of(&v),
+            vec![
+                ("administration".to_string(), "write".to_string()),
+                ("metadata".to_string(), "read".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rejected_exchange_is_auth_and_no_permissions_is_empty() {
+        let (url, h) = serve(vec![(
+            401,
+            r#"{"message":"A JSON web token could not be decoded"}"#,
+        )]);
+        let api = HttpGithub::with_base(&url, 1, 2, NoKey, || 1_000);
+        assert_eq!(
+            api.exchange_with(&Secret::new("bad".into())).unwrap_err(),
+            MintError::Auth
+        );
+        h.join().unwrap();
+        assert!(permissions_of(&serde_json::json!({"token":"t"})).is_empty());
+    }
+
+    #[test]
+    fn installation_permissions_without_a_key_makes_no_request() {
+        let (url, h) = serve(vec![]);
+        let api = HttpGithub::with_base(&url, 1, 2, NoKey, || 1_000);
+        let e = api.installation_permissions().unwrap_err();
+        assert!(matches!(e, MintError::Key(KeyError::Unreadable(_))), "{e}");
+        assert!(h.join().unwrap().is_empty(), "no request may be sent");
     }
 
     #[cfg(windows)]
