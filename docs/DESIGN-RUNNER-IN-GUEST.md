@@ -1,6 +1,6 @@
 # The runner inside the sealed base image (ROADMAP rows 46 and 42): design, no image change
 
-Status: proposal for the PM's ruling. **No image or base change is made or implied.** Read 2026-12-19 on this box and at
+Status: **PM ruled B on 2026-12-19** (A and C ruled out; no base or image change); implemented as `adapter::runner_stage` and used by the row 46 probe via `VM_NET_PROBE_RUNNER_ZIP`. The text below is the proposal as written. **No image or base change is made or implied.** Read 2026-12-19 on this box and at
 `main` ffa3a6f.
 
 ## Why it matters now
