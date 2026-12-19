@@ -12,9 +12,10 @@
 param(
     [Parameter(Mandatory)][string]$Proxy,          # ip:port, this slot's
     [Parameter(Mandatory)][string[]]$HostAddresses, # other addresses of the host (other slots, the LAN address)
-    [int[]]$Ports = @(22, 53, 80, 135, 139, 443, 445, 2179, 3128, 3129, 3389, 5357, 5985, 9962, 49664),
+    # Third POSITIONAL parameter on purpose: the host passes (proxy, others, flag) by position, so this must come before $Ports.
     # '1' (ROADMAP row 46): also run a process the way the runner would, with and without the proxy set. Off by default.
     [string]$RunnerCheck = '0',
+    [int[]]$Ports = @(22, 53, 80, 135, 139, 443, 445, 2179, 3128, 3129, 3389, 5357, 5985, 9962, 49664),
     [string]$RunnerExe = 'C:\runner\Runner.Listener.exe',
     [string]$RunnerArgs = '--check --url https://github.com/ThinkersJournal --pat none'
 )
