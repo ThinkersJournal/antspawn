@@ -12,7 +12,7 @@
 //!   sets it, and is taken off the bus once the guest has answered with it;
 //! * is used only for PowerShell Direct to that one guest.
 //!
-//! Every guest gets a fresh password per VM; the old fixed build password and its `guest_credential` module are gone.
+//! Every guest gets a fresh password per VM.
 
 use std::path::{Path, PathBuf};
 
