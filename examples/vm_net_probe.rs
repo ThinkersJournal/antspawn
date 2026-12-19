@@ -117,10 +117,12 @@ fn main() {
         }
         PowerShell
             .run(&format!(
-                "$ErrorActionPreference='Stop'\n{pre}Invoke-Command -VMName '{vm}' -Credential $cred -FilePath {} -ArgumentList '{}',@({})\n",
+                "$ErrorActionPreference='Stop'\n{pre}Invoke-Command -VMName '{vm}' -Credential $cred -FilePath {} -ArgumentList '{}',@({}),'{}'\n",
                 quote(&script.display().to_string())?,
                 net.proxy,
-                others.join(",")
+                others.join(","),
+                // ROW 46: also run the runner's own connectivity check, with and without the proxy
+                if std::env::var("VM_NET_PROBE_RUNNER").is_ok() { "1" } else { "0" }
             ))
             .map_err(|e| format!("the probe did not run: {e}"))
     })();

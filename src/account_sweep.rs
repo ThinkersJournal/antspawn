@@ -352,6 +352,7 @@ impl Baseline {
     }
 
     /// A baseline from known sets (tests).
+    #[cfg(test)]
     pub fn of(procs: &[Proc], tasks: &[&str]) -> Baseline {
         Baseline {
             procs: procs.iter().copied().collect(),

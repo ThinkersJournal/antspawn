@@ -217,7 +217,7 @@ impl<D: Driver> Broker<D> {
         };
         if let Err(e) = self.driver.create(&spec) {
             // whatever half-exists is removed; the slot is released only once the driver confirms
-            self.ledger.remove(&id);
+            let _ = self.ledger.remove(&id); // forgetting an id that was never recorded is fine
             self.destroy(&id);
             return err(format!("create failed: {e}"));
         }
@@ -246,7 +246,7 @@ impl<D: Driver> Broker<D> {
         if let Err(r) = self.ledger.authorize(conn, vm) {
             return refused(&r);
         }
-        self.ledger.remove(vm);
+        let _ = self.ledger.remove(vm); // already forgotten is fine: the destroy below is what matters
         self.destroy(vm);
         if self.pending.iter().any(|p| p == vm) {
             // still tracked as pending: the slot stays held and the retry owns it now

@@ -97,7 +97,7 @@ fn broker(tag: &str, world: &Fake) -> String {
         while let Ok((pipe, sid)) = listener.accept() {
             conn += 1;
             let (mut r, mut w) = (&pipe, &pipe);
-            serve_owned(&mut b, conn, &sid, &mut r, &mut w, || start.elapsed());
+            let _ = serve_owned(&mut b, conn, &sid, &mut r, &mut w, || start.elapsed());
         }
     });
     name

@@ -12,7 +12,11 @@
 param(
     [Parameter(Mandatory)][string]$Proxy,          # ip:port, this slot's
     [Parameter(Mandatory)][string[]]$HostAddresses, # other addresses of the host (other slots, the LAN address)
-    [int[]]$Ports = @(22, 53, 80, 135, 139, 443, 445, 2179, 3128, 3129, 3389, 5357, 5985, 9962, 49664)
+    [int[]]$Ports = @(22, 53, 80, 135, 139, 443, 445, 2179, 3128, 3129, 3389, 5357, 5985, 9962, 49664),
+    # '1' (ROADMAP row 46): also run a process the way the runner would, with and without the proxy set. Off by default.
+    [string]$RunnerCheck = '0',
+    [string]$RunnerExe = 'C:\runner\Runner.Listener.exe',
+    [string]$RunnerArgs = '--check --url https://github.com/ThinkersJournal --pat none'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -75,6 +79,26 @@ function Test-Tunnel([string]$Target) {
     } catch { return "failed: $($_.Exception.Message)" } finally { $c.Close() }
 }
 
+# Runs $Exe with $Arguments in a child whose environment has (or lacks) the proxy variables, prints at most 12 lines of what it
+# said and its exit code. Nothing is registered, written or kept: the check only talks to the network (row 46).
+function Test-Process([string]$Exe, [string]$Arguments, [string]$ProxyUrl) {
+    if (-not (Test-Path -LiteralPath $Exe)) { return "not found: $Exe" }
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.Arguments = $Arguments
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    foreach ($v in 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy') { [void]$psi.Environment.Remove($v) }
+    if ($ProxyUrl) { $psi.Environment['HTTPS_PROXY'] = $ProxyUrl; $psi.Environment['https_proxy'] = $ProxyUrl }
+    $p = [Diagnostics.Process]::Start($psi)
+    $out = $p.StandardOutput.ReadToEndAsync()
+    $err = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit(60000)) { $p.Kill(); return 'timed out after 60 s (killed)' }
+    $text = ($out.Result + "`n" + $err.Result) -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 12
+    return "exit $($p.ExitCode); " + ($text -join ' | ')
+}
+
 function Test-Ping([string]$Address) {
     try { if ((New-Object Net.NetworkInformation.Ping).Send($Address, 2000).Status -eq 'Success') { return 'ANSWER' } } catch { }
     return 'none'
@@ -110,3 +134,8 @@ foreach ($a in @(($Proxy -split ':')[0]) + $HostAddresses) {
 }
 foreach ($a in '1.1.1.1', '8.8.8.8') { "direct udp ${a}:53: $(Test-Udp $a 53)" }
 "dns name lookup: $(try { [Net.Dns]::GetHostAddresses('example.com') | Out-Null; 'RESOLVED' } catch { 'failed' })"
+
+if ($RunnerCheck -eq '1') {
+    "runner check with proxy http://${Proxy}: $(Test-Process $RunnerExe $RunnerArgs "http://$Proxy")"
+    "runner check with no proxy: $(Test-Process $RunnerExe $RunnerArgs '')"
+}
