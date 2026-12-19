@@ -45,6 +45,18 @@ The base stays read-only and its hash stays the one in `docs/proof/vm/vm-host.to
 destroyed at the end. Under A the seal is a new file with a new recorded hash; under B nothing about the base changes.
 No credential is placed in any image: the JIT config reaches the runner in memory only (`CLAUDE.md`, board 260).
 
+## Where B's credential comes from
+
+B adds no credential and no file. PowerShell Direct needs the guest's Administrator credential, and the adapter already has one
+for every VM it starts: a fresh 256-bit password made per VM (`adapter::guest_secret::fresh`), given to the host PowerShell on
+stdin (never a script, argument, environment block or log), set in the guest by the base image's startup task over the VM bus,
+and kept only as the per-VM DPAPI CurrentUser blob (`%LOCALAPPDATA%\antspawn\guests\<vm>.cred`, ACL: this user and SYSTEM)
+that `guest_secret` already writes and removes when the VM is destroyed. The runner-zip copy and the JIT delivery use that
+same credential in the same session. The probe example already works this way (`provision`, then `credential_preamble`).
+So B does not need the removed long-lived credential, and it does not need a new store. If the PM wants the per-VM blob gone
+too (nothing on disk even for one VM's life), B cannot copy anything over PowerShell Direct and would need another channel;
+that is not designed here.
+
 ## Needs a ruling
 
 1. A or B (recommendation B). 2. Whether the row 46 probe may copy the verified zip into its throwaway guest. 3. Who rebakes if A
