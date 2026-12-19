@@ -672,3 +672,9 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **Fix:** `$RunnerCheck` declared before `$Ports`; proved without a VM by binding the same three arguments to both orders (old `RunnerCheck=0 ports=1`, new `RunnerCheck=1`, 15 ports); `tests/vm_net_probe_args.rs` fails on the old order (mutation-checked).
 - **Run 2 (14:02:15-14:04:46Z, after the fix):** full 15-port host list (`10.77.1.1` open: 3128 only), tunnel 1139 bytes back, `runner check with proxy http://10.77.1.1:3128: not found: C:\runner\Runner.Listener.exe` and the same with no proxy. **Runner check not measured**: the sealed base does not hold the runner there. `Get-VM` was 0 afterwards.
 - **Next:** `docs/DESIGN-RUNNER-IN-GUEST.md` (proposal; no image change).
+
+## 2026-12-19: account stream tails, real restricted account (ROADMAP row 22)
+
+- **Run:** `cargo test --test streams` on this box (branch `docs/row50-failed-run-logs` on main ffa3a6f, built with the new `streams::account` tests), the real `antspawn-run` account through the registered `AntSpawnRunner` task, one run: 4 passed (2 against `naive`, 2 against `account`), no `UNVERIFIED` line printed.
+- **Shown:** a job that prints `to-out` to stdout and `to-err` to stderr and exits 2 returns `Exit::Code(2)`, a stdout tail holding `to-out` and not `to-err`, a stderr tail holding `to-err` and not `to-out`; a silent job returns empty tails, not missing ones (the control).
+- **Not shown:** the tails of a job that runs past the output cap, and the `windows-sandbox` and `hyperv-vm` launchers' tails.

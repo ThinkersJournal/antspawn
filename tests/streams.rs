@@ -42,3 +42,57 @@ fn control_a_silent_job_has_empty_tails_not_missing_ones() {
     assert_eq!(streams.stdout.as_deref(), Some(&b""[..]));
     assert_eq!(streams.stderr.as_deref(), Some(&b""[..]));
 }
+
+/// The same stream contract against the REAL restricted account (runner-only; ROADMAP row 22). Until the one-time
+/// setup has been applied it prints `UNVERIFIED` and returns, like `tests/account.rs`; never `#[ignore]`d.
+#[cfg(windows)]
+mod account {
+    use antspawn::launchers::account::Account;
+    use antspawn::{Exit, JobSpec, Launcher};
+
+    fn account_spec(script: &str) -> JobSpec {
+        JobSpec::from_toml(&format!(
+            "[job]\nname = \"s\"\ncmd = [\"cmd\", \"/c\", {script:?}]\n"
+        ))
+        .unwrap()
+    }
+
+    fn set_up() -> bool {
+        let ok = antspawn::probes::account::set_up();
+        if !ok {
+            println!(
+                "UNVERIFIED: task {} is not registered; account setup has not been applied here",
+                antspawn::runner::TASK_NAME
+            );
+        }
+        ok
+    }
+
+    #[test]
+    fn account_stdout_and_stderr_tails_come_back_and_exit_2_stays_a_job_exit() {
+        if !set_up() {
+            return;
+        }
+        let s = account_spec("echo to-out& echo to-err 1>&2& exit 2");
+        let mut env = Account::default().provision(&s).unwrap();
+        assert_eq!(env.run(&s).unwrap(), Exit::Code(2));
+        let streams = env.streams();
+        let out = String::from_utf8_lossy(streams.stdout.as_deref().unwrap());
+        let err = String::from_utf8_lossy(streams.stderr.as_deref().unwrap());
+        assert!(out.contains("to-out") && !out.contains("to-err"), "{out:?}");
+        assert!(err.contains("to-err") && !err.contains("to-out"), "{err:?}");
+    }
+
+    #[test]
+    fn account_control_a_silent_job_has_empty_tails_not_missing_ones() {
+        if !set_up() {
+            return;
+        }
+        let s = account_spec("exit 0");
+        let mut env = Account::default().provision(&s).unwrap();
+        assert_eq!(env.run(&s).unwrap(), Exit::Code(0));
+        let streams = env.streams();
+        assert_eq!(streams.stdout.as_deref(), Some(&b""[..]));
+        assert_eq!(streams.stderr.as_deref(), Some(&b""[..]));
+    }
+}
