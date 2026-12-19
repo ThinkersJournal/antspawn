@@ -892,6 +892,33 @@ mod tests {
     }
 
     #[test]
+    fn a_listener_at_its_tunnel_limit_refuses_a_listed_host_as_busy() {
+        // a limit of 0: a listed host is refused `busy` before any upstream connection is tried
+        let (log, lines) = collect();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let cfg = Listener {
+            group: "g1".into(),
+            policy: pol(),
+            log,
+            max_tunnels: 0,
+            idle: Duration::from_secs(5),
+            check_sni: false,
+        };
+        std::thread::spawn(move || serve(l, cfg));
+        let r = ask(addr, "CONNECT github.com:443 HTTP/1.1\r\n\r\n");
+        assert!(r.starts_with("HTTP/1.1 403"), "{r}");
+        std::thread::sleep(Duration::from_millis(200));
+        let l = lines.lock().unwrap().clone();
+        assert_eq!(l.len(), 1, "{l:?}");
+        assert!(
+            l[0].contains("host=github.com") && l[0].contains("reason=busy"),
+            "{}",
+            l[0]
+        );
+    }
+
+    #[test]
     fn a_name_that_resolves_to_the_host_is_refused() {
         // 127.0.0.1 stands for a listed name whose DNS answer points at the host itself: the address rule refuses it
         let p = Policy::parse_list(&["example.com"]).unwrap();

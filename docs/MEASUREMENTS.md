@@ -678,3 +678,17 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **Run:** `cargo test --test streams` on this box (branch `docs/row50-failed-run-logs` on main ffa3a6f, built with the new `streams::account` tests), the real `antspawn-run` account through the registered `AntSpawnRunner` task, one run: 4 passed (2 against `naive`, 2 against `account`), no `UNVERIFIED` line printed.
 - **Shown:** a job that prints `to-out` to stdout and `to-err` to stderr and exits 2 returns `Exit::Code(2)`, a stdout tail holding `to-out` and not `to-err`, a stderr tail holding `to-err` and not `to-out`; a silent job returns empty tails, not missing ones (the control).
 - **Not shown:** the tails of a job that runs past the output cap, and the `windows-sandbox` and `hyperv-vm` launchers' tails.
+
+## 2026-12-19: mutation runs on `src/egress_policy.rs` and `src/egress.rs`
+
+Tool cargo-mutants 27.1.0, one job, `--lib`, own target directory. Ref: `main` ffa3a6f plus the branch `docs/row50-failed-run-logs`.
+
+| File | Mutants | Caught | Missed | Unviable | Timeouts | Time |
+|---|---|---|---|---|---|---|
+| `src/adapter/egress_policy.rs` | 27 | 25 | 0 | 2 | 0 | 14 min |
+| `src/egress.rs`, first run | 175 | 122 | 43 | 7 | 3 | about 2 h |
+| `src/egress.rs`, re-run on the functions that had misses, after 13 tests were added | 122 | 116 | 4 | 1 | 1 | 78 min |
+
+The four survivors of the re-run, by name: `|` to `^` twice in the handshake length reader (`parse_sni`, `Cur::u24`; the three byte fields share no bits, so the result is the same), and `*` to `+` in the relay buffer size (`16 * 1024` to `16 + 1024`; only the chunk size changes). The fourth, `delete !` on the tunnel-limit check in `handle`, was a real miss: a test now gives a listener a limit of 0 and expects a 403 with `reason=busy` (41 egress tests pass). That one was not re-run through cargo-mutants; the test passes against the code and is the only check made. The timeout is `+=` to `*=` in the relay byte counter, which hangs the relay; it is counted as caught. `admit` and `first_record_for` were taken out of `handle` unchanged so they can be tested.
+
+Not yet run: `routing`, `spec`, `status`, `session_proto`, `watcher`.
