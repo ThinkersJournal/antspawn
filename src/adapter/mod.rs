@@ -15,6 +15,7 @@ pub mod jit_host;
 pub mod routing;
 pub mod runner_cache;
 pub mod runner_pin;
+pub mod runner_stage;
 pub mod status;
 pub mod vm_backend;
 pub mod vm_host_config;

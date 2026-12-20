@@ -1,6 +1,6 @@
 [package]
 name = "antspawn"
-version = "0.3.9"
+version = "0.3.10"
 edition = "2024"
 rust-version = "1.95"
 description = "A sandboxed job runner: one clean environment per job, only what the job declares, outputs collected, environment destroyed. Launchers are certified by tests, never asserted."
@@ -32,16 +32,16 @@ path = "src/bin/spawn-runner.rs"
 
 [dependencies]
 base64 = "0.23.1"
-capant = "0.1.20"
+capant = "0.1.32"
 clap = { version = "4.6.10", features = ["derive"] }
-configurant = "0.14.1"
+configurant = "0.15.0"
 ring = "0.17.14"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
 toml = "1.2.3"
 ureq = "3.6.0"
-zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_NetworkManagement_WindowsFilteringPlatform", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Rpc", "Win32_System_Threading"] }

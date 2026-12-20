@@ -34,7 +34,7 @@ pub fn verify_file(path: &Path) -> Result<(), CacheError> {
     verify_reader(File::open(path)?, runner_pin::SIZE, runner_pin::SHA256_HEX)
 }
 
-fn verify_reader(mut r: impl Read, size: u64, hex: &str) -> Result<(), CacheError> {
+pub(crate) fn verify_reader(mut r: impl Read, size: u64, hex: &str) -> Result<(), CacheError> {
     let mut ctx = Context::new(&SHA256);
     let mut buf = vec![0u8; 1 << 16];
     let mut total = 0u64;

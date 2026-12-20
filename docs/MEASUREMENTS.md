@@ -664,3 +664,31 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **Reading:** the 2026-12-16 failures ("ready or guest network setup failed") happened with 7 to 12 cargo or rustc processes running; this run passed with none. That fits load but is one pass, not a test of load.
 - **Row 45 run (13:51Z, 0 cargo, 0 rustc):** `measure.exe windows-sandbox 2`. Nothing was enabled or elevated; the feature state itself was not read (needs elevation), a sandbox simply started. `spawn-probe.exe` was copied from the existing `target\debug` (2026-12-15 build), not built. Sequential jobs: median run 9528 ms, destroy 1245 ms (2 rounds; the 2026-10-29 record gave 5.5 to 6.9 s per job and 3.0 s destroy). Two at once: one ran, the other failed at `wsb start` with `0x800401F6` (`CO_E_APPSINGLEUSE`), wall 8330 ms (`ok=1`). One VM at a time still holds. Windows 10.0.26300. No sandbox process was left.
 - **Not measured:** the runner process using the proxy (ROADMAP row 46); the forwarding-on switch control (row 47).
+
+## 2026-12-19: row 46 runner check through the proxy: not measured
+
+- **Box:** `cargo.exe` 0, `rustc.exe` 0, `tasklist.exe` control 1, `Get-VM` 0, CPU about 15% before each run; WSL's utility VM and the Docker Desktop backend (about 10.8 GB) were running and are part of the baseline. `spawn-egress` started and stopped by PID each time.
+- **Run 1 (13:58:03-14:00:18Z):** tunnel result as on 2026-12-18 (`api.github.com` CONNECT 200, tunnel 1131 bytes back, `example.com` 403, direct 443/UDP 53/DNS closed). No `runner check` lines; the host-port line read "of 1".
+- **Script:** `$RunnerCheck` is declared before `$Ports`; bound without a VM, the three positional arguments give `RunnerCheck=1` and 15 ports; `tests/vm_net_probe_args.rs` pins the order (mutation-checked).
+- **Run 2 (14:02:15-14:04:46Z, after the fix):** full 15-port host list (`10.77.1.1` open: 3128 only), tunnel 1139 bytes back, `runner check with proxy http://10.77.1.1:3128: not found: C:\runner\Runner.Listener.exe` and the same with no proxy. **Runner check not measured**: the sealed base does not hold the runner there. `Get-VM` was 0 afterwards.
+- **Next:** `docs/DESIGN-RUNNER-IN-GUEST.md` (proposal; no image change).
+
+## 2026-12-19: account stream tails, real restricted account (ROADMAP row 22)
+
+- **Run:** `cargo test --test streams` on this box (branch `docs/row50-failed-run-logs` on main ffa3a6f, built with the new `streams::account` tests), the real `antspawn-run` account through the registered `AntSpawnRunner` task, one run: 4 passed (2 against `naive`, 2 against `account`), no `UNVERIFIED` line printed.
+- **Shown:** a job that prints `to-out` to stdout and `to-err` to stderr and exits 2 returns `Exit::Code(2)`, a stdout tail holding `to-out` and not `to-err`, a stderr tail holding `to-err` and not `to-out`; a silent job returns empty tails, not missing ones (the control).
+- **Not shown:** the tails of a job that runs past the output cap, and the `windows-sandbox` and `hyperv-vm` launchers' tails.
+
+## 2026-12-19: mutation runs on `src/egress_policy.rs` and `src/egress.rs`
+
+Tool cargo-mutants 27.1.0, one job, `--lib`, own target directory. Ref: `main` ffa3a6f plus the branch `docs/row50-failed-run-logs`.
+
+| File | Mutants | Caught | Missed | Unviable | Timeouts | Time |
+|---|---|---|---|---|---|---|
+| `src/adapter/egress_policy.rs` | 27 | 25 | 0 | 2 | 0 | 14 min |
+| `src/egress.rs`, first run | 175 | 122 | 43 | 7 | 3 | about 2 h |
+| `src/egress.rs`, re-run on the functions that had misses, after 13 tests were added | 122 | 116 | 4 | 1 | 1 | 78 min |
+
+The four survivors of the re-run, by name: `|` to `^` twice in the handshake length reader (`parse_sni`, `Cur::u24`; the three byte fields share no bits, so the result is the same), and `*` to `+` in the relay buffer size (`16 * 1024` to `16 + 1024`; only the chunk size changes). The fourth, `delete !` on the tunnel-limit check in `handle`, was a real miss: a test now gives a listener a limit of 0 and expects a 403 with `reason=busy` (41 egress tests pass). That one was not re-run through cargo-mutants; the test passes against the code and is the only check made. The timeout is `+=` to `*=` in the relay byte counter, which hangs the relay; it is counted as caught. `admit` and `first_record_for` were taken out of `handle` unchanged so they can be tested.
+
+Not yet run: `routing`, `spec`, `status`, `session_proto`, `watcher`.

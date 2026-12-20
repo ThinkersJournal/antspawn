@@ -243,3 +243,91 @@ fn check_rejects_what_a_spec_must_not_say() {
         assert!(!stdout.contains("is valid"), "{tag}: {stdout}");
     }
 }
+
+fn spawn(args: &[&str]) -> (Option<i32>, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_spawn"))
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn providers_names_what_the_naive_launcher_lacks_and_an_unmet_need_shows_for_every_launcher() {
+    let plain = spec_file("prov", "");
+    let (code, out, err) = spawn(&["providers", plain.to_str().unwrap()]);
+    let _ = std::fs::remove_file(plain);
+    assert_eq!(code, Some(0), "stderr: {err}");
+    let naive = out.lines().find(|l| l.starts_with("naive\t")).expect(&out);
+    assert!(
+        naive.starts_with("naive\tlacks: ") && naive.contains("isolation.no-read-outside"),
+        "{naive}"
+    );
+
+    // control: a need no launcher has turns every line into a `lacks:` line naming it
+    let gpu = spec_file("provgpu", "[needs]\nrequire = [\"gpu.vulkan\"]\n");
+    let (code, out, _) = spawn(&["providers", gpu.to_str().unwrap()]);
+    let _ = std::fs::remove_file(gpu);
+    assert_eq!(code, Some(0));
+    assert!(out.lines().count() >= 1, "{out}");
+    for l in out.lines() {
+        assert!(l.contains("\tlacks: ") && l.contains("gpu.vulkan"), "{l}");
+    }
+}
+
+#[test]
+fn providers_on_a_missing_spec_fails_with_exit_2_and_names_the_file() {
+    let (code, out, err) = spawn(&["providers", "C:/no/such/antspawn-spec.toml"]);
+    assert_eq!(code, Some(2));
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        err.starts_with("spawn: cannot read ") && err.contains("antspawn-spec.toml"),
+        "{err}"
+    );
+}
+
+#[test]
+fn matrix_prints_the_recorded_table_with_one_column_count_throughout() {
+    let (code, out, err) = spawn(&["matrix"]);
+    assert_eq!(code, Some(0), "stderr: {err}");
+    let mut lines = out.lines();
+    let header = lines.next().expect("a header");
+    assert!(
+        header.starts_with("subject_kind\tsubject\tbackend\t"),
+        "{header}"
+    );
+    let tabs = header.matches('\t').count();
+    let rows: Vec<&str> = lines.filter(|l| !l.is_empty()).collect();
+    assert!(
+        rows.iter().any(|l| l.contains("\tnaive\t")),
+        "no naive row in the matrix"
+    );
+    for r in &rows {
+        assert_eq!(r.matches('\t').count(), tabs, "ragged row: {r}");
+    }
+}
+
+#[test]
+fn adapter_check_stops_on_an_unreadable_or_malformed_config_with_exit_2() {
+    let (code, out, err) = spawn(&["adapter", "--config", "C:/no/such/adapter.toml", "--check"]);
+    assert_eq!(code, Some(2));
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        err.starts_with("spawn: cannot read ") && err.contains("adapter.toml"),
+        "{err}"
+    );
+
+    let bad = std::env::temp_dir().join(format!("antspawn-cli-badcfg-{}.toml", std::process::id()));
+    std::fs::write(&bad, "not toml [[[").unwrap();
+    let (code, _, err) = spawn(&["adapter", "--config", bad.to_str().unwrap(), "--check"]);
+    let _ = std::fs::remove_file(bad);
+    assert_eq!(code, Some(2));
+    assert!(
+        err.contains("spawn: ") && err.contains("key with no value"),
+        "{err}"
+    );
+}

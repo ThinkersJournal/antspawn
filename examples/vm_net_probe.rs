@@ -4,6 +4,10 @@
 //!
 //! `cargo run --example vm_net_probe -- <base.vhdx> <base-sha256> <vm_dir> <other host address>...`
 //!
+//! Runner check (ROW 46): with `VM_NET_PROBE_RUNNER=1` the probe also runs `Runner.Listener.exe --check` in the guest, with the proxy
+//! set and again without. The sealed base has no runner, so also set `VM_NET_PROBE_RUNNER_ZIP=<the pinned zip>`: the host checks its
+//! length and sha256 against `runner_pin` and copies it in over PowerShell Direct first (`adapter::runner_stage`).
+//!
 //! It starts no proxy: start `spawn-egress` first to check the proxy lines, or read them as `proxy unreachable`.
 //!
 //! Forwarding-on control (ROW 44): with `VM_NET_PROBE_GATEWAY=10.77.1.1` set, the guest gets a default route through the host
@@ -16,8 +20,8 @@
 
 use std::time::Duration;
 
-use antspawn::adapter::guest_secret;
 use antspawn::adapter::vm_backend::{GuestNet, ScriptHost, VmHost, VmHostConfig};
+use antspawn::adapter::{guest_secret, runner_stage};
 use antspawn::hyperv::{PowerShell, Runner, quote};
 
 fn main() {
@@ -113,6 +117,14 @@ fn main() {
                     net.address
                 ))
                 .map_err(|e| format!("setting the guest gateway failed: {e}"))
+                .map(|o| print!("{o}"))?;
+        }
+        // ROW 46: the sealed base has no runner, so copy the host-verified pinned zip in first (length and sha256 checked now)
+        if let Ok(zip) = std::env::var("VM_NET_PROBE_RUNNER_ZIP") {
+            let stage = runner_stage::stage_script(std::path::Path::new(&zip), vm, &pre)?;
+            PowerShell
+                .run(&stage)
+                .map_err(|e| format!("staging the runner failed: {e}"))
                 .map(|o| print!("{o}"))?;
         }
         PowerShell
