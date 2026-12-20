@@ -733,4 +733,49 @@ mod tests {
             assert_eq!(k.active(), want, "{on} {days}");
         }
     }
+
+    #[test]
+    fn the_spellings_are_exact_not_merely_present() {
+        assert_eq!(hex(&[0xab, 0x01, 0xff], false), "ab01ff");
+        assert_eq!(hex(&[0xab, 0x01, 0xff], true), "AB01FF");
+        assert_eq!(percent(b"a-._~ /+"), "a-._~%20%2F%2B");
+        assert_eq!(percent(b"Zz09"), "Zz09");
+    }
+
+    #[test]
+    fn a_taken_name_gets_the_next_free_number() {
+        let taken = vec!["a.log".to_string(), "1-a.log".to_string()];
+        assert_eq!(safe_name("a.log", &taken), "2-a.log");
+        assert_eq!(safe_name("b.log", &taken), "b.log");
+        let three = vec![
+            "a.log".to_string(),
+            "1-a.log".to_string(),
+            "2-a.log".to_string(),
+        ];
+        assert_eq!(safe_name("a.log", &three), "3-a.log");
+    }
+
+    #[test]
+    fn a_folder_time_is_plain_digits_and_a_valid_vm_name() {
+        assert_eq!(folder_time("1700-antspawn-run-g-1"), Some(1700));
+        for bad in [
+            "+5-antspawn-run-g-1",
+            "-antspawn-run-g-1",
+            "12a-antspawn-run-g-1",
+            "1700-not-ours",
+            "1700",
+        ] {
+            assert_eq!(folder_time(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_sweep_of_something_unreadable_is_an_error_and_only_a_missing_folder_is_nothing() {
+        let dir = tmp("sweep-file");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("not-a-folder");
+        fs::write(&file, "x").unwrap();
+        assert!(sweep(&file, 7, 100 * SECONDS_PER_DAY).is_err());
+        assert_eq!(sweep(&dir.join("absent"), 7, 100 * SECONDS_PER_DAY), Ok(0));
+    }
 }
