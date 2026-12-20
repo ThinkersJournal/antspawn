@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `examples/vm_net_probe.rs` hands `scripts/vm-net-probe.ps1` three arguments by position (proxy, other host
-//! addresses, runner-check flag). A reordered `param(...)` block silently binds the flag to `$Ports` (found on
-//! 2026-12-19, ROADMAP row 46), so the declared order is pinned here.
+//! addresses, runner-check flag). `vm-net-probe.ps1` takes `$RunnerCheck` before `$Ports`; the declared order is pinned here.
 
 fn declared_parameters(script: &str) -> Vec<String> {
     let start = script.find("param(").expect("the script has a param block");
@@ -41,8 +40,8 @@ fn the_third_positional_parameter_is_the_runner_check_flag() {
 }
 
 #[test]
-fn the_old_order_is_rejected_by_the_check() {
-    // control: the order of 0.3.9 (flag declared after Ports) must fail the same predicate
+fn a_block_with_the_flag_after_ports_fails_the_check() {
+    // control: a block that declares the flag after Ports must fail the same predicate
     let old = "param(\n    [string]$Proxy,\n    [string[]]$HostAddresses,\n    [int[]]$Ports = @(22),\n    [string]$RunnerCheck = '0'\n)\n";
     let names = declared_parameters(old);
     assert_ne!(&names[..3], ["Proxy", "HostAddresses", "RunnerCheck"]);

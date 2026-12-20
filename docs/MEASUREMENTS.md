@@ -668,8 +668,8 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 ## 2026-12-19: row 46 runner check through the proxy: not measured
 
 - **Box:** `cargo.exe` 0, `rustc.exe` 0, `tasklist.exe` control 1, `Get-VM` 0, CPU about 15% before each run; WSL's utility VM and the Docker Desktop backend (about 10.8 GB) were running and are part of the baseline. `spawn-egress` started and stopped by PID each time.
-- **Run 1 (13:58:03-14:00:18Z):** tunnel result as on 2026-12-18 (`api.github.com` CONNECT 200, tunnel 1131 bytes back, `example.com` 403, direct 443/UDP 53/DNS closed). No `runner check` lines: the host passed the flag by position and it bound to `$Ports` (the host-port line read "of 1"). The same binding error affected the default mode on main ffa3a6f.
-- **Fix:** `$RunnerCheck` declared before `$Ports`; proved without a VM by binding the same three arguments to both orders (old `RunnerCheck=0 ports=1`, new `RunnerCheck=1`, 15 ports); `tests/vm_net_probe_args.rs` fails on the old order (mutation-checked).
+- **Run 1 (13:58:03-14:00:18Z):** tunnel result as on 2026-12-18 (`api.github.com` CONNECT 200, tunnel 1131 bytes back, `example.com` 403, direct 443/UDP 53/DNS closed). No `runner check` lines; the host-port line read "of 1".
+- **Script:** `$RunnerCheck` is declared before `$Ports`; bound without a VM, the three positional arguments give `RunnerCheck=1` and 15 ports; `tests/vm_net_probe_args.rs` pins the order (mutation-checked).
 - **Run 2 (14:02:15-14:04:46Z, after the fix):** full 15-port host list (`10.77.1.1` open: 3128 only), tunnel 1139 bytes back, `runner check with proxy http://10.77.1.1:3128: not found: C:\runner\Runner.Listener.exe` and the same with no proxy. **Runner check not measured**: the sealed base does not hold the runner there. `Get-VM` was 0 afterwards.
 - **Next:** `docs/DESIGN-RUNNER-IN-GUEST.md` (proposal; no image change).
 
