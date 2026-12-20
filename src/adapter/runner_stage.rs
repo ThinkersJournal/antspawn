@@ -14,6 +14,11 @@ use std::path::Path;
 use super::{runner_cache, runner_pin};
 use crate::hyperv::quote;
 
+/// Where the runner's listener is in the guest once the pinned zip is unpacked into `C:\runner` (`bin/Runner.Listener.exe` in
+/// the zip). The stage script's read-back and the probe's default (`scripts/vm-net-probe.ps1`) both use this path; a test holds
+/// them equal.
+pub const LISTENER_PATH: &str = r"C:\runner\bin\Runner.Listener.exe";
+
 /// The PowerShell that copies and unpacks the pinned runner into guest `vm`, or an error if the zip fails the pin.
 /// `preamble` is [`super::guest_secret::credential_preamble`]'s text (it defines `$cred`).
 ///
@@ -40,7 +45,7 @@ fn stage_script_checked(
          try {{\n\
          Invoke-Command -Session $s -ScriptBlock {{ New-Item -ItemType Directory -Force C:\\stage, C:\\runner | Out-Null }}\n\
          Copy-Item -ToSession $s -Path {zip} -Destination 'C:\\stage\\runner.zip' -Force\n\
-         Invoke-Command -Session $s -ScriptBlock {{ & (Join-Path $env:windir 'System32\\tar.exe') -xf C:\\stage\\runner.zip -C C:\\runner; if ($LASTEXITCODE -ne 0) {{ throw 'unpack failed' }}; Remove-Item C:\\stage -Recurse -Force; Write-Output ('runner staged: ' + (Test-Path C:\\runner\\Runner.Listener.exe)) }}\n\
+         Invoke-Command -Session $s -ScriptBlock {{ & (Join-Path $env:windir 'System32\\tar.exe') -xf C:\\stage\\runner.zip -C C:\\runner; if ($LASTEXITCODE -ne 0) {{ throw 'unpack failed' }}; Remove-Item C:\\stage -Recurse -Force; Write-Output ('runner staged: ' + (Test-Path '{LISTENER_PATH}')) }}\n\
          }} finally {{ Remove-PSSession $s }}\n"
     ))
 }
@@ -74,6 +79,62 @@ mod tests {
         );
         assert!(s.contains(PRE), "the credential preamble is first");
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_read_back_looks_where_the_zip_puts_the_listener_and_the_probe_agrees() {
+        let (d, p) = zip_with(b"abc");
+        let s = stage_script_checked(&p, "antspawn-run-g-0", PRE, 3, ABC).unwrap();
+        // the zip keeps the listener in `bin\`
+        assert!(s.contains(&format!("Test-Path '{LISTENER_PATH}'")), "{s}");
+        assert!(
+            LISTENER_PATH.ends_with(r"\bin\Runner.Listener.exe"),
+            "{LISTENER_PATH}"
+        );
+        assert!(
+            !s.contains(r"C:\runner\Runner.Listener.exe"),
+            "the read-back names the top of C:\\runner: {s}"
+        );
+        // the probe script's default is the same path
+        let probe = include_str!("../../scripts/vm-net-probe.ps1");
+        let line = probe
+            .lines()
+            .find(|l| l.contains("$RunnerExe"))
+            .expect("the probe declares RunnerExe");
+        assert!(line.contains(&format!("'{LISTENER_PATH}'")), "{line}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_pinned_zip_keeps_the_listener_in_bin_when_it_is_on_this_box() {
+        let zip =
+            std::path::PathBuf::from(r"C:\vmimages\installers\actions-runner-win-x64-2.338.1.zip");
+        let Ok(f) = File::open(&zip) else {
+            eprintln!("UNVERIFIED: {} is not on this box", zip.display());
+            return;
+        };
+        if runner_cache::verify_reader(f, runner_pin::SIZE, runner_pin::SHA256_HEX).is_err() {
+            eprintln!("UNVERIFIED: {} does not match the pin", zip.display());
+            return;
+        }
+        let mut a = zip::ZipArchive::new(File::open(&zip).unwrap()).unwrap();
+        let names: Vec<String> = a
+            .file_names()
+            .map(|n| n.expect("a readable entry name").to_string())
+            .collect();
+        drop(
+            a.by_name("run.cmd")
+                .expect("control: run.cmd is at the top"),
+        );
+        let want = LISTENER_PATH
+            .trim_start_matches(r"C:\runner\")
+            .replace('\\', "/");
+        assert_eq!(want, "bin/Runner.Listener.exe");
+        assert!(names.contains(&want), "{want} is not in the pinned zip");
+        assert!(
+            !names.iter().any(|n| n == "Runner.Listener.exe"),
+            "the listener is also at the top"
+        );
     }
 
     #[test]

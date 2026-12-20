@@ -6,17 +6,15 @@ Status: **PM ruled B on 2026-12-19** (A and C ruled out; no base or image change
 ## Why it matters now
 
 Row 46 asks whether the real runner process, started the way the adapter starts it, reaches GitHub only through the egress
-proxy. Run 2 on 2026-12-19 (14:02-14:04Z) printed `runner check with proxy ...: not found: C:\runner\Runner.Listener.exe` and
-the same for no proxy: the sealed base `C:\vmimages\pilot\core-sealed-base.vhdx` (sha256 `98306bf9...dae8`, 2026-12-14) does
-not hold the runner at that path. **Runner check not measured.**
+proxy. Run 2 on 2026-12-19 (14:02-14:04Z) printed no usable runner-check line. **Runner check not measured** (runs 2 and 3, `docs/MEASUREMENTS.md`); the listener path used is
+`runner_stage::LISTENER_PATH`. The base is `C:\vmimages\pilot\core-sealed-base.vhdx` (sha256 `98306bf9...dae8`, 2026-12-14).
 
 ## What exists
 
 - The pin: `src/adapter/runner_pin.rs`, runner 2.338.1; the zip `actions-runner-win-x64-2.338.1.zip` (104,210,469 bytes, sha256
   `478f533a...7ff9`, as checked by `scripts/vm-pilot-install.ps1 -Step Runner` before anything is copied).
 - The install step already extracts it to `C:\runner` with no `config.cmd` run and no credentials.
-- The earlier bakes (`core-runner-base`, `core-vendor-base`) carried it; the 2026-12-14 rebake to `core-sealed-base` did not
-  (read from the probe output; the build log was not re-read).
+- The earlier bakes (`core-runner-base`, `core-vendor-base`) carried it. Staging unpacks over `C:\runner` either way.
 
 ## Options
 
@@ -27,7 +25,7 @@ Risk: a second base to keep in step with the runner pin; every pin bump is anoth
 **B. Deliver it per VM.** Keep the base untouched. At start the host copies the already-verified zip into the guest over
 PowerShell Direct (the adapter already delivers the JIT config that way) and extracts it to `C:\runner` before use. Cost: about
 100 MB copy per VM (seconds on the 5 s delivery measured) and a hash check on the host before the copy. Risk: the extract
-step runs in a guest that has no runner until then; a pin bump needs no new image.
+step runs in a guest before the runner is there; a pin bump needs no new image.
 
 **C. Measure with a stand-in.** For row 46 only, use any signed HTTPS client already in the base with the same proxy variable
 and the runner's own proxy handling untested. Cheapest, but it answers a different question; it is listed so the PM can

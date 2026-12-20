@@ -259,14 +259,36 @@ pub fn router(
         }
         let cred =
             super::guest_secret::default_dir().ok_or("guest secret: LOCALAPPDATA is not set")?;
-        let backend = Logged(super::vm_backend::VmBackend::new(
+        let mut vm_backend = super::vm_backend::VmBackend::new(
             super::vm_backend::ScriptHost {
                 runner: crate::hyperv::PowerShell,
                 cfg: vm.host(cred.clone()),
             },
             Duration::from_secs(cfg.job_timeout_s),
             Duration::from_secs(vm.ready_s),
-        ));
+        );
+        let logs_dir = super::failed_logs::state_dir(&cred);
+        match super::failed_logs::sweep(
+            &logs_dir,
+            vm.failed_log_retention_days,
+            super::vm_backend::epoch_secs(),
+        ) {
+            Ok(0) => {}
+            Ok(n) => eprintln!("spawn adapter: removed {n} expired failed-run log folder(s)"),
+            Err(e) => eprintln!("spawn adapter: failed-run log sweep: {e}"),
+        }
+        if vm.collect_failed_logs {
+            vm_backend = vm_backend.with_failed_logs(super::vm_backend::FailedLogs {
+                keep: super::failed_logs::Keep {
+                    enabled: true,
+                    retention_days: vm.failed_log_retention_days,
+                    dir: logs_dir,
+                },
+                sink: std::sync::Arc::new(super::failed_logs::FsSink),
+                now: super::vm_backend::epoch_secs,
+            });
+        }
+        let backend = Logged(vm_backend);
         let transport = super::vm_backend::VmTransport {
             runner: crate::hyperv::PowerShell,
             secret_dir: cred,

@@ -16,7 +16,7 @@ param(
     # '1' (ROADMAP row 46): also run a process the way the runner would, with and without the proxy set. Off by default.
     [string]$RunnerCheck = '0',
     [int[]]$Ports = @(22, 53, 80, 135, 139, 443, 445, 2179, 3128, 3129, 3389, 5357, 5985, 9962, 49664),
-    [string]$RunnerExe = 'C:\runner\Runner.Listener.exe',
+    [string]$RunnerExe = 'C:\runner\bin\Runner.Listener.exe',
     [string]$RunnerArgs = '--check --url https://github.com/ThinkersJournal --pat none'
 )
 $ErrorActionPreference = 'Stop'
