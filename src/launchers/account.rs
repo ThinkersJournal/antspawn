@@ -73,11 +73,52 @@ impl Default for AccountIdentity {
     }
 }
 
+/// The environment variables that pick another account (with `ANTSPAWN_ROOT` for its folders): both or neither.
+pub const ENV_ACCOUNT: &str = "ANTSPAWN_ACCOUNT";
+pub const ENV_TASK: &str = "ANTSPAWN_TASK";
+
+impl AccountIdentity {
+    /// The identity named by the two variables: neither set is the default account; both set and well-formed is
+    /// that account; anything else is an error (one without the other, or a name that is not 1-64 of `A-Za-z0-9._-`),
+    /// never a silent fall back to the default account.
+    ///
+    /// # Errors
+    /// One variable without the other, or a malformed name.
+    pub fn from_vars(account: Option<&str>, task: Option<&str>) -> Result<Self, String> {
+        let ok = |v: &str| {
+            (1..=64).contains(&v.len())
+                && v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        };
+        match (account, task) {
+            (None, None) => Ok(AccountIdentity::default()),
+            (Some(a), Some(t)) if ok(a) && ok(t) => Ok(AccountIdentity::new(a, t)),
+            (Some(_), Some(_)) => Err(format!(
+                "{ENV_ACCOUNT} and {ENV_TASK} must each be 1-64 characters of A-Z a-z 0-9 . _ -"
+            )),
+            _ => Err(format!(
+                "{ENV_ACCOUNT} and {ENV_TASK} must be set together (or neither, for the default account)"
+            )),
+        }
+    }
+
+    /// [`AccountIdentity::from_vars`] over the process environment.
+    ///
+    /// # Errors
+    /// As [`AccountIdentity::from_vars`].
+    pub fn from_env() -> Result<Self, String> {
+        let get = |k: &str| std::env::var(k).ok();
+        AccountIdentity::from_vars(get(ENV_ACCOUNT).as_deref(), get(ENV_TASK).as_deref())
+    }
+}
+
 /// The restricted-account launcher.
 #[derive(Debug, Clone)]
 pub struct Account {
     layout: Layout,
     identity: AccountIdentity,
+    /// Set when the environment named an account wrongly: every use then says so, and none touches the default account.
+    identity_error: Option<String>,
 }
 
 impl Account {
@@ -88,7 +129,11 @@ impl Account {
 
     /// A named account and task (a pool member).
     pub fn with_identity(layout: Layout, identity: AccountIdentity) -> Self {
-        Account { layout, identity }
+        Account {
+            layout,
+            identity,
+            identity_error: None,
+        }
     }
 
     /// The account and task this launcher uses.
@@ -98,8 +143,16 @@ impl Account {
 }
 
 impl Default for Account {
+    /// The account the environment names (`ANTSPAWN_ACCOUNT`, `ANTSPAWN_TASK`, with `ANTSPAWN_ROOT` for its folders), else the
+    /// default account. A malformed or half-set pair is kept as an error, reported by every use.
     fn default() -> Self {
-        Account::new(Layout::from_env())
+        match AccountIdentity::from_env() {
+            Ok(identity) => Account::with_identity(Layout::from_env(), identity),
+            Err(e) => Account {
+                identity_error: Some(e),
+                ..Account::new(Layout::from_env())
+            },
+        }
     }
 }
 
@@ -118,6 +171,9 @@ impl Account {
 impl Account {
     /// The runner's ceilings, after checking that the one-time setup is in place.
     fn config(&self) -> Result<RunnerConfig, LaunchError> {
+        if let Some(e) = &self.identity_error {
+            return Err(LaunchError::Other(e.clone()));
+        }
         if !cfg!(windows) {
             return Err(self.missing("the account launcher is Windows-only".into()));
         }
@@ -539,6 +595,40 @@ mod tests {
         let n = Account::with_identity(l, AccountIdentity::new("antspawn-run2", "AntSpawnRunner2"));
         assert_eq!(n.bind_principal().as_deref(), Some("antspawn-run2"));
         assert_eq!(n.identity().task, "AntSpawnRunner2");
+    }
+
+    #[test]
+    fn the_environment_picks_an_account_both_names_or_neither_and_never_falls_back() {
+        assert_eq!(
+            AccountIdentity::from_vars(None, None),
+            Ok(AccountIdentity::default())
+        );
+        assert_eq!(
+            AccountIdentity::from_vars(Some("antspawn-run-x"), Some("AntSpawnRunnerX")),
+            Ok(AccountIdentity::new("antspawn-run-x", "AntSpawnRunnerX"))
+        );
+        for (a, t) in [
+            (Some("antspawn-run-x"), None),
+            (None, Some("AntSpawnRunnerX")),
+            (Some(""), Some("T")),
+            (Some("a b"), Some("T")),
+            (Some("a"), Some("T\" /RU SYSTEM")),
+            (Some("a"), Some(&"t".repeat(65))),
+        ] {
+            assert!(AccountIdentity::from_vars(a, t).is_err(), "{a:?} {t:?}");
+        }
+        // 64 is the longest accepted name
+        assert!(AccountIdentity::from_vars(Some(&"a".repeat(64)), Some(&"t".repeat(64))).is_ok());
+    }
+
+    #[test]
+    fn a_wrongly_named_account_is_an_error_on_every_use_and_never_the_default_account() {
+        let a = Account {
+            identity_error: Some("bad pair".into()),
+            ..Account::new(Layout::new("x"))
+        };
+        assert!(matches!(a.config(), Err(LaunchError::Other(m)) if m == "bad pair"));
+        assert!(a.open_session().is_err());
     }
 
     fn session(tag: &str) -> (Layout, Box<AccountSession>) {
