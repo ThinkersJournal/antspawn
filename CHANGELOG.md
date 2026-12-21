@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.11 — failed-run logs for the VM runner path (row 50); one listener path for the row 46 probe
+
+Row 50: when `collect_failed_logs = true` is set in `vm-host.toml`, a runner VM that fails after the runner started has the newest `_diag` logs read out of the guest before the VM is destroyed, redacted in memory (the guest password in seven spellings and any run of 80 or more base64 characters) and only then written under the adapter's state folder (`failed-runs\<epoch>-<vm>\`, at most 20 folders, files over 128 KiB dropped whole). `failed_log_retention_days` defaults to 7 (`failed_logs::DEFAULT_RETENTION_DAYS`); `0` reads and keeps nothing; a sweep runs at adapter start and before each write. Off by default; VM runner path only; nothing is uploaded. The failure text gains one line saying where the copies went or why none were kept, and never carries a log or the password. Verified by unit tests (planted password in every claimed spelling, a spy sink that sees only redacted bytes, retention 0 and off touching no sink, the read happening before the VM is destroyed, a read or write failure leaving the failure and the destroy unchanged) and a mutation pass on `failed_logs.rs` recorded in `docs/MEASUREMENTS.md` (61 mutants: 52 caught, 7 missed, 2 unviable; after four tests were added, a re-run on the five functions with misses: 29 caught, 1 timeout, 0 missed).
+
+Row 46: `runner_stage::LISTENER_PATH` (`C:\runner\bin\Runner.Listener.exe`) is the one listener path used by the staging read-back and by `scripts/vm-net-probe.ps1`; a test holds them equal and reads the pinned zip's entry list when the zip is on the box. The runner check itself is still unmeasured.
+
 ## 0.3.10 — Design notes (failed-run logs, runner in the guest); vm-net-probe argument order fixed
 
 Adds `docs/DESIGN-FAILED-RUN-LOGS.md`: a proposal (destination, redaction, reader, retention, a test to write first) for the PM's ruling. No code change.

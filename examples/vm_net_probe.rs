@@ -5,7 +5,7 @@
 //! `cargo run --example vm_net_probe -- <base.vhdx> <base-sha256> <vm_dir> <other host address>...`
 //!
 //! Runner check (ROW 46): with `VM_NET_PROBE_RUNNER=1` the probe also runs `Runner.Listener.exe --check` in the guest, with the proxy
-//! set and again without. The sealed base has no runner, so also set `VM_NET_PROBE_RUNNER_ZIP=<the pinned zip>`: the host checks its
+//! set and again without. To put the runner in the guest first, also set `VM_NET_PROBE_RUNNER_ZIP=<the pinned zip>`: the host checks its
 //! length and sha256 against `runner_pin` and copies it in over PowerShell Direct first (`adapter::runner_stage`).
 //!
 //! It starts no proxy: start `spawn-egress` first to check the proxy lines, or read them as `proxy unreachable`.
@@ -46,6 +46,7 @@ fn main() {
             memory_mb: 4096,
             vcpus: 2,
             secret_dir: cred.clone(),
+            runner_dir: r"C:\runner".into(),
         },
     };
     let vm = "antspawn-run-netprobe-0";
@@ -119,7 +120,7 @@ fn main() {
                 .map_err(|e| format!("setting the guest gateway failed: {e}"))
                 .map(|o| print!("{o}"))?;
         }
-        // ROW 46: the sealed base has no runner, so copy the host-verified pinned zip in first (length and sha256 checked now)
+        // ROW 46: copy the host-verified pinned zip into the guest first (length and sha256 checked now)
         if let Ok(zip) = std::env::var("VM_NET_PROBE_RUNNER_ZIP") {
             let stage = runner_stage::stage_script(std::path::Path::new(&zip), vm, &pre)?;
             PowerShell
