@@ -267,7 +267,8 @@ pub fn router(
             Duration::from_secs(cfg.job_timeout_s),
             Duration::from_secs(vm.ready_s),
         );
-        let logs_dir = super::failed_logs::state_dir(&cred);
+        let logs_dir =
+            super::failed_logs::default_dir().ok_or("failed-run logs: LOCALAPPDATA is not set")?;
         match super::failed_logs::sweep(
             &logs_dir,
             vm.failed_log_retention_days,

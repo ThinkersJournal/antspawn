@@ -192,11 +192,9 @@ fn safe_name(name: &str, taken: &[String]) -> String {
 /// Where kept copies live: `failed-runs` beside the folder of the per-VM password blobs (`guest_secret::default_dir`), in the
 /// adapter's own state folder under the account's profile. No ACL is changed here: the folder inherits the profile's (the owner,
 /// SYSTEM and administrators), the same place the password blobs sit.
-pub fn state_dir(secret_dir: &Path) -> PathBuf {
-    secret_dir
-        .parent()
-        .unwrap_or(secret_dir)
-        .join("failed-runs")
+pub fn default_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    Some(PathBuf::from(base).join("antspawn").join("failed-runs"))
 }
 
 /// The folder for one failed run: `<dir>\<epoch seconds>-<vm>`. The time is in the name so the sweep needs no file times.
@@ -710,10 +708,17 @@ mod tests {
 
     #[test]
     fn the_state_folder_sits_beside_the_password_folder() {
+        // `guests` and `failed-runs` are both children of `%LOCALAPPDATA%\antspawn`
+        let d = default_dir();
         assert_eq!(
-            state_dir(Path::new(r"C:\Users\x\AppData\Local\antspawn\guests")),
-            Path::new(r"C:\Users\x\AppData\Local\antspawn").join("failed-runs")
+            d.as_deref().and_then(Path::parent),
+            crate::adapter::guest_secret::default_dir()
+                .as_deref()
+                .and_then(Path::parent)
         );
+        if let Some(d) = d {
+            assert_eq!(d.file_name().and_then(|n| n.to_str()), Some("failed-runs"));
+        }
     }
 
     #[test]

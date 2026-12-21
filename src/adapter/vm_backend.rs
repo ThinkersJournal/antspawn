@@ -873,10 +873,13 @@ mod tests {
             "{c:?}"
         );
         assert_eq!(*reads.lock().unwrap(), 1);
-        assert!(e.starts_with("end failed; failed-run logs kept in "), "{e}");
+        assert!(
+            e.starts_with("end failed; failed-run logs kept in "),
+            "the failure text does not say where the logs went"
+        );
         assert!(
             e.contains("4000-antspawn-run-antspawn-account-0") && e.contains("2 file(s)"),
-            "{e}"
+            "the failure text does not name the folder and the file count"
         );
         let w = mem.0.lock().unwrap();
         assert_eq!(w.len(), 2);
