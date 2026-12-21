@@ -700,3 +700,12 @@ Not yet run: `routing`, `spec`, `status`, `session_proto`, `watcher`.
 - **Tunnel and network lines:** as in run 2 (`api.github.com` CONNECT 200, `example.com` 403, tunnel 1126 bytes back, direct 443/UDP 53/DNS closed, `10.77.1.1` open on 3128 only, the other two host addresses none, guest default routes 0, DNS servers 0).
 - **Runner check:** **unmeasured**. The pinned zip's entry list (276 entries) holds `bin/Runner.Listener.exe`, with `config.cmd` and `run.cmd` at the top. The probe's default and the staging read-back now use one path, `runner_stage::LISTENER_PATH` (`C:\runner\bin\Runner.Listener.exe`); a test holds them equal and, when the pinned zip is on the box, reads its entry list.
 - **Not measured:** that the runner starts in the guest, that its `--check` reaches GitHub through the proxy, and that it fails with no proxy. A further run needs a new window.
+
+## 2026-12-21: mutation pass on `src/adapter/failed_logs.rs` (ref: branch `feat/row50-failed-run-logs`; cargo-mutants 27.1.0, one job, `--lib`, own target directory)
+
+| Run | Ref | Mutants | Caught | Missed | Unviable | Timeouts | Time |
+|---|---|---|---|---|---|---|---|
+| first run, whole file | `1b8163c` | 61 | 52 | 7 | 2 | 0 | 43 min |
+| re-run on `hex`, `percent`, `safe_name`, `folder_time`, `sweep`, after 4 tests were added | `469a7e6` | 30 | 29 | 0 | 0 | 1 | 24 min |
+
+The seven misses of the first run, by name: `hex` and `percent` replaced by a constant string; `||` to `&&` in `percent`; `+=` to `-=` and to `*=` on the counter in `safe_name`; `||` to `&&` in `folder_time`; the `NotFound` guard in `sweep` replaced by `true`. Four tests were added (exact spellings of `hex` and `percent`, the next free number for a taken name, plain-digit and valid-name folder times, the error path of `sweep` on something unreadable). In the re-run all seven are caught; the one timeout is `+=` to `*=` in `safe_name`, which loops without end on a taken name and so is stopped by the time limit, not by a failed assertion. The two unviable mutants of the first run (`keep` and `parse_output` replaced by a default value) do not compile. The re-run covered those five functions only, not the whole file.
