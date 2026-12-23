@@ -709,3 +709,14 @@ Not yet run: `routing`, `spec`, `status`, `session_proto`, `watcher`.
 | re-run on `hex`, `percent`, `safe_name`, `folder_time`, `sweep`, after 4 tests were added | `469a7e6` | 30 | 29 | 0 | 0 | 1 | 24 min |
 
 The seven misses of the first run, by name: `hex` and `percent` replaced by a constant string; `||` to `&&` in `percent`; `+=` to `-=` and to `*=` on the counter in `safe_name`; `||` to `&&` in `folder_time`; the `NotFound` guard in `sweep` replaced by `true`. Four tests were added (exact spellings of `hex` and `percent`, the next free number for a taken name, plain-digit and valid-name folder times, the error path of `sweep` on something unreadable). In the re-run all seven are caught; the one timeout is `+=` to `*=` in `safe_name`, which loops without end on a taken name and so is stopped by the time limit, not by a failed assertion. The two unviable mutants of the first run (`keep` and `parse_output` replaced by a default value) do not compile. The re-run covered those five functions only, not the whole file.
+
+## 2026-12-23: mutation pass on `src/adapter/routing.rs` (cargo-mutants 27.1.0, one job, `--lib`, own target directory)
+
+| Run | Ref | Mutants | Caught | Missed | Unviable | Timeouts | Time |
+|---|---|---|---|---|---|---|---|
+| first run, whole file | `main` 82675fd | 6 | 4 | 1 | 1 | 0 | 4 min |
+| re-run on `finished`, after 1 test was added | `75bad24` | 2 | 1 | 0 | 1 | 0 | 2 min |
+
+The one miss of the first run: `RoutingDispatch::finished` replaced by `vec![]`; no test read what the router reports as finished. The test `what_every_launcher_finished_is_reported_once_in_launcher_order` registers two launchers out of order, expects every outcome once in launcher-id order, then expects an empty list on the second call and for a router with no launcher. In the re-run that mutant is caught. The unviable mutant (`finished` replaced by `vec![Default::default()]`) does not compile, because `Outcome` has no default. The re-run covered `finished` only, not the whole file.
+
+Not yet run: `spec`, `status`, `session_proto`, `watcher`.
