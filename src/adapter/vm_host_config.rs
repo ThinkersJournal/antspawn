@@ -22,6 +22,9 @@ fn runner_dir() -> String {
 fn ready_s() -> u64 {
     300
 }
+fn retention_days() -> u64 {
+    super::failed_logs::DEFAULT_RETENTION_DAYS
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +51,12 @@ pub struct VmHostFile {
     /// Longest the guest may take to answer PowerShell Direct after start.
     #[serde(default = "ready_s")]
     pub ready_s: u64,
+    /// Keep redacted copies of the runner's `_diag` logs when a runner VM fails (`docs/DESIGN-FAILED-RUN-LOGS.md`). Off unless set.
+    #[serde(default)]
+    pub collect_failed_logs: bool,
+    /// Days a kept copy lives; `0` keeps nothing.
+    #[serde(default = "retention_days")]
+    pub failed_log_retention_days: u64,
 }
 
 /// `vm-host.toml` beside `config`.
@@ -94,6 +103,12 @@ impl VmHostFile {
         if !(10..=1800).contains(&self.ready_s) {
             return Err("ready_s must be 10..=1800".into());
         }
+        if self.failed_log_retention_days > super::failed_logs::MAX_RETENTION_DAYS {
+            return Err(format!(
+                "failed_log_retention_days must be 0..={}",
+                super::failed_logs::MAX_RETENTION_DAYS
+            ));
+        }
         self.net().check()?;
         Ok(())
     }
@@ -116,6 +131,7 @@ impl VmHostFile {
             memory_mb: self.memory_mb,
             vcpus: self.vcpus,
             secret_dir,
+            runner_dir: self.runner_dir.clone(),
         }
     }
 }
@@ -162,6 +178,32 @@ proxy = "10.77.1.1:3128"
         let f = VmHostFile::from_toml(OK).unwrap();
         assert_eq!((f.memory_mb, f.vcpus, f.ready_s), (4096, 2, 300));
         assert_eq!(f.runner_dir, r"C:\runner");
+        // failed-run logs are off, and the retention is the one constant
+        assert!(!f.collect_failed_logs);
+        assert_eq!(
+            f.failed_log_retention_days,
+            crate::adapter::failed_logs::DEFAULT_RETENTION_DAYS
+        );
+        assert_eq!(f.failed_log_retention_days, 7);
+    }
+
+    #[test]
+    fn failed_run_logs_are_opt_in_and_retention_zero_and_the_ceiling_are_accepted() {
+        let on = VmHostFile::from_toml(&format!(
+            "{OK}collect_failed_logs = true\nfailed_log_retention_days = 0\n"
+        ))
+        .unwrap();
+        assert!(on.collect_failed_logs);
+        assert_eq!(on.failed_log_retention_days, 0);
+        let max = crate::adapter::failed_logs::MAX_RETENTION_DAYS;
+        let at =
+            VmHostFile::from_toml(&format!("{OK}failed_log_retention_days = {max}\n")).unwrap();
+        assert_eq!(at.failed_log_retention_days, max);
+        let over = VmHostFile::from_toml(&format!("{OK}failed_log_retention_days = {}\n", max + 1))
+            .unwrap_err();
+        assert!(over.contains("failed_log_retention_days"), "{over}");
+        assert!(VmHostFile::from_toml(&format!("{OK}failed_log_retention_days = -1\n")).is_err());
+        assert!(VmHostFile::from_toml(&format!("{OK}collect_failed_logs = \"yes\"\n")).is_err());
     }
 
     #[test]

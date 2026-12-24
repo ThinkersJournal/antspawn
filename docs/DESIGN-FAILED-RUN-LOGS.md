@@ -1,7 +1,9 @@
-# Failed-run log collection (ROADMAP row 50): design, no code
+# Failed-run log collection (ROADMAP row 50)
 
-Status: proposal for the PM's ruling. Nothing here is implemented; `RunnerVm::collect_logs` was removed (row 49) because
-logs can hold secrets and nothing called it.
+Status: implemented as ruled (opt-in, local only; redactor, collector and caller in one change; retention a config value
+defaulting to 7 days and settable to 0; the copy is redacted before it is written; VM runner path only). The code is
+`src/adapter/failed_logs.rs` and its caller in `src/adapter/vm_backend.rs`; the settings are `collect_failed_logs` and
+`failed_log_retention_days` in `vm-host.toml`. The text below is the proposal that was ruled on.
 
 ## The problem
 

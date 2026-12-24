@@ -43,6 +43,7 @@ fn main() {
             memory_mb: 4096,
             vcpus: 2,
             secret_dir: cred.clone(),
+            runner_dir: r"C:\runner".into(),
         },
     };
     let vm = "antspawn-run-pilot-0";

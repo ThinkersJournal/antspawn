@@ -16,10 +16,11 @@
 
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use super::dispatch::{JitTransport, RunnerBackend};
+use super::failed_logs::{self, Keep, LogFile, Sink};
 use super::github::{RunnerGroup, Secret};
 use crate::broker_proto::{VM_PREFIX, valid_vm_id};
 use crate::hyperv::{Runner, quote};
@@ -44,6 +45,9 @@ pub trait VmHost: Send + Sync + 'static {
     /// Wait until the runner has ended, at most `limit`; `Ok` is a one-line account.
     fn wait_end(&self, vm: &str, limit: Duration) -> Result<String, String>;
     fn destroy(&self, vm: &str) -> Result<(), String>;
+    /// The newest few runner `_diag` logs from the guest, as they are (not redacted: the caller redacts before anything is
+    /// written). Called only after a failure, only when the operator turned failed-run logs on.
+    fn read_logs(&self, vm: &str) -> Result<Vec<LogFile>, String>;
 }
 
 /// Is `name` one this backend makes (`antspawn-run-<group>-<n>`)? The sweep removes nothing else: not a broker VM, not a pilot VM.
@@ -68,6 +72,21 @@ pub struct VmBackend<H: VmHost> {
     verified: OnceLock<()>,
     seq: AtomicU64,
     gate: Mutex<()>,
+    failed: Option<FailedLogs>,
+}
+
+/// Failed-run logs for [`VmBackend`]: the operator's settings, where copies go, and the clock (seconds since the epoch).
+pub struct FailedLogs {
+    pub keep: Keep,
+    pub sink: Arc<dyn Sink>,
+    pub now: fn() -> u64,
+}
+
+/// Seconds since the epoch.
+pub fn epoch_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 impl<H: VmHost> VmBackend<H> {
@@ -79,7 +98,48 @@ impl<H: VmHost> VmBackend<H> {
             verified: OnceLock::new(),
             seq: AtomicU64::new(0),
             gate: Mutex::new(()),
+            failed: None,
         }
+    }
+
+    /// Keep redacted copies of the runner's logs when a runner fails after it started (off unless called, and still off when the
+    /// settings say so).
+    #[must_use]
+    pub fn with_failed_logs(mut self, f: FailedLogs) -> Self {
+        self.failed = Some(f);
+        self
+    }
+
+    /// One line for the failure text: where the redacted logs went, or why none were kept. Never carries a log or a secret.
+    fn failed_log_note(&self, vm: &str, password: &Secret) -> Option<String> {
+        let f = self.failed.as_ref().filter(|f| f.keep.active())?;
+        let note = match self.host.read_logs(vm) {
+            Err(e) => format!(
+                "failed-run logs not read: {}",
+                e.replace(password.expose(), "<redacted>")
+            ),
+            Ok(files) => match failed_logs::keep(
+                &f.keep,
+                f.sink.as_ref(),
+                (f.now)(),
+                vm,
+                files,
+                &[password.expose()],
+            ) {
+                Ok(Some(k)) => format!(
+                    "failed-run logs kept in {} ({} file(s), {} too large to keep)",
+                    k.dir.display(),
+                    k.written.len(),
+                    k.dropped.len()
+                ),
+                Ok(None) => return None,
+                Err(e) => format!(
+                    "failed-run logs not kept: {}",
+                    e.replace(password.expose(), "<redacted>")
+                ),
+            },
+        };
+        Some(note)
     }
 
     /// `antspawn-run-<group>-<n>`: the group name reduced to lowercase letters, digits and hyphens, so the name is always a valid VM id.
@@ -125,14 +185,26 @@ impl<H: VmHost> RunnerBackend for VmBackend<H> {
         }
         let vm = self.vm_name(group)?;
         // from here a partly made VM may exist: every exit path destroys it
+        let mut password: Option<Secret> = None;
+        let mut runner_started = false;
         let up = (|| {
             self.host.create(&vm)?;
             self.host.start(&vm)?;
-            self.host.provision(&vm, &super::guest_secret::fresh()?)?;
+            let pw = password.insert(super::guest_secret::fresh()?);
+            self.host.provision(&vm, pw)?;
             self.host.wait_ready(&vm, self.ready)?;
             started(&vm)?;
+            runner_started = true;
             self.host.wait_end(&vm, self.limit)
         })();
+        // a runner that never started has no log worth reading; one that did is read before the VM goes
+        let up = match (up, &password) {
+            (Err(e), Some(pw)) if runner_started => match self.failed_log_note(&vm, pw) {
+                Some(note) => Err(format!("{e}; {note}")),
+                None => Err(e),
+            },
+            (r, _) => r,
+        };
         self.teardown(&vm, up)
     }
 }
@@ -184,6 +256,8 @@ pub struct VmHostConfig {
     pub vcpus: u8,
     /// Folder of the per-VM password blobs (`guest_secret::default_dir`): this user and SYSTEM only.
     pub secret_dir: std::path::PathBuf,
+    /// The runner folder in the guest (holds `run.cmd` and `_diag`).
+    pub runner_dir: String,
 }
 
 /// The real [`VmHost`]: scripts for a [`Runner`] (PowerShell on stdin). Nothing here has touched Hyper-V.
@@ -406,6 +480,31 @@ $seen = $false
         ))
     }
 
+    /// Over PowerShell Direct: print `FILE <name> <base64>` for each of the newest `*.log` files in the runner's `_diag` folder, at
+    /// most [`failed_logs::MAX_FILES`], reading at most one byte more than [`failed_logs::MAX_FILE_BYTES`] of each (so the caller can
+    /// tell an oversize file and drop it whole). Reads only; the credential comes from the DPAPI file inside this script.
+    pub fn script_read_logs(&self, vm: &str) -> Result<String, String> {
+        let n = named(vm)?;
+        let pre = crate::adapter::guest_secret::credential_preamble(&self.cfg.secret_dir, vm)?;
+        let dir = quote(&self.cfg.runner_dir)?;
+        let (max, cap) = (failed_logs::MAX_FILES, failed_logs::MAX_FILE_BYTES + 1);
+        Ok(format!(
+            "$ErrorActionPreference='Stop'\n{pre}Invoke-Command -VMName {n} -Credential $cred -ArgumentList {dir},{max},{cap} -ScriptBlock {{\n\
+             \x20 param($dir, $max, $cap)\n\
+             \x20 $d = Join-Path $dir '_diag'\n\
+             \x20 if (-not (Test-Path -LiteralPath $d)) {{ return }}\n\
+             \x20 Get-ChildItem -LiteralPath $d -File -Filter '*.log' | Sort-Object LastWriteTime -Descending | Select-Object -First $max | ForEach-Object {{\n\
+             \x20   $fs = [IO.File]::Open($_.FullName, 'Open', 'Read', 'ReadWrite')\n\
+             \x20   try {{\n\
+             \x20     $buf = New-Object byte[] $cap; $got = 0\n\
+             \x20     while ($got -lt $cap) {{ $r = $fs.Read($buf, $got, $cap - $got); if ($r -le 0) {{ break }}; $got += $r }}\n\
+             \x20   }} finally {{ $fs.Dispose() }}\n\
+             \x20   'FILE ' + $_.Name + ' ' + [Convert]::ToBase64String($buf, 0, $got)\n\
+             \x20 }}\n\
+             }}\n"
+        ))
+    }
+
     /// Idempotent, and removes only what carries our prefix: the VM (power cut), its differencing disk.
     pub fn script_destroy(&self, vm: &str) -> Result<String, String> {
         let n = named(vm)?;
@@ -459,6 +558,10 @@ impl<R: Runner + Send + Sync + 'static> VmHost for ScriptHost<R> {
     }
     fn destroy(&self, vm: &str) -> Result<(), String> {
         self.runner.run(&self.script_destroy(vm)?).map(|_| ())
+    }
+    fn read_logs(&self, vm: &str) -> Result<Vec<LogFile>, String> {
+        let out = self.runner.run(&self.script_read_logs(vm)?)?;
+        Ok(failed_logs::parse_output(&out))
     }
 }
 
@@ -545,6 +648,10 @@ mod tests {
         limits: Arc<Mutex<Vec<(&'static str, Duration)>>>,
         fail_at: Option<&'static str>,
         destroy_fails: bool,
+        logs: Vec<LogFile>,
+        echo_password: bool,
+        reads: Arc<Mutex<u32>>,
+        read_fails: bool,
     }
     impl Fake {
         fn step(&self, what: &str, vm: &str) -> Result<(), String> {
@@ -591,6 +698,32 @@ mod tests {
             } else {
                 Ok(())
             }
+        }
+        fn read_logs(&self, vm: &str) -> Result<Vec<LogFile>, String> {
+            *self.reads.lock().unwrap() += 1;
+            self.step("read_logs", vm)?;
+            if self.read_fails {
+                return Err("no session".into());
+            }
+            let mut v = self.logs.clone();
+            if self.echo_password {
+                let pw = self
+                    .secrets
+                    .lock()
+                    .unwrap()
+                    .last()
+                    .cloned()
+                    .unwrap_or_default();
+                v.push(LogFile {
+                    name: "Runner_echo.log".into(),
+                    bytes: format!(
+                        "the guest password is {pw} and again {}",
+                        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &pw)
+                    )
+                    .into_bytes(),
+                });
+            }
+            Ok(v)
         }
     }
 
@@ -668,6 +801,246 @@ mod tests {
         assert!(
             c.iter()
                 .any(|s| s == "create antspawn-run-antspawn-account-1")
+        );
+    }
+
+    struct Mem(Mutex<Vec<(String, String, Vec<u8>)>>);
+    impl Sink for Mem {
+        fn put(&self, dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((dir.display().to_string(), name.into(), bytes.into()));
+            Ok(())
+        }
+    }
+    struct Broken;
+    impl Sink for Broken {
+        fn put(&self, _: &std::path::Path, _: &str, _: &[u8]) -> Result<(), String> {
+            Err("disk full".into())
+        }
+    }
+
+    type LogRig = (VmBackend<Fake>, Arc<Mutex<Vec<String>>>, Arc<Mutex<u32>>);
+
+    fn with_logs(f: Fake, enabled: bool, days: u64, sink: Arc<dyn Sink>) -> LogRig {
+        let calls = f.calls.clone();
+        let reads = f.reads.clone();
+        let b = VmBackend::new(f, Duration::from_secs(60), Duration::from_secs(30))
+            .with_failed_logs(FailedLogs {
+                keep: Keep {
+                    enabled,
+                    retention_days: days,
+                    dir: std::path::PathBuf::from(r"C:\state\failed-runs"),
+                },
+                sink,
+                now: || 4_000,
+            });
+        (b, calls, reads)
+    }
+
+    #[test]
+    fn a_failed_runner_is_read_before_the_vm_goes_and_only_redacted_bytes_are_written() {
+        let mem = Arc::new(Mem(Mutex::new(Vec::new())));
+        let (b, calls, reads) = with_logs(
+            Fake {
+                fail_at: Some("end"),
+                echo_password: true,
+                logs: vec![LogFile {
+                    name: "Worker_1.log".into(),
+                    bytes: b"job output".to_vec(),
+                }],
+                ..Fake::default()
+            },
+            true,
+            7,
+            mem.clone(),
+        );
+        let e = b.run_one(&group(), &mut |_| Ok(())).unwrap_err();
+        let vm = "antspawn-run-antspawn-account-0";
+        let c = calls.lock().unwrap().clone();
+        let at = |s: &str| {
+            c.iter()
+                .position(|x| x == s)
+                .unwrap_or_else(|| panic!("{s} missing in {c:?}"))
+        };
+        assert!(
+            at(&format!("end {vm}")) < at(&format!("read_logs {vm}")),
+            "{c:?}"
+        );
+        assert!(
+            at(&format!("read_logs {vm}")) < at(&format!("destroy {vm}")),
+            "{c:?}"
+        );
+        assert_eq!(*reads.lock().unwrap(), 1);
+        assert!(
+            e.starts_with("end failed; failed-run logs kept in "),
+            "the failure text does not say where the logs went"
+        );
+        assert!(
+            e.contains("4000-antspawn-run-antspawn-account-0") && e.contains("2 file(s)"),
+            "the failure text does not name the folder and the file count"
+        );
+        let w = mem.0.lock().unwrap();
+        assert_eq!(w.len(), 2);
+        let pw = {
+            // control: the guest password the host was given is what the fake planted in the log
+            let host_pw = b.host.secrets.lock().unwrap().last().cloned().unwrap();
+            assert!(host_pw.len() >= 16);
+            host_pw
+        };
+        for (_, name, bytes) in w.iter() {
+            let t = String::from_utf8_lossy(bytes);
+            assert!(!t.contains(&pw), "{name} carries the password: {t}");
+            assert!(
+                !t.contains(&base64::Engine::encode(
+                    &base64::engine::general_purpose::STANDARD,
+                    &pw
+                )),
+                "{name} carries it encoded"
+            );
+        }
+        assert!(
+            String::from_utf8_lossy(&w[1].2)
+                .starts_with("the guest password is <redacted> and again <redacted>")
+        );
+        assert!(!e.contains(&pw), "the failure text carries the password");
+    }
+
+    #[test]
+    fn nothing_is_read_when_it_is_off_zero_days_unconfigured_or_the_runner_never_started_or_it_succeeded()
+     {
+        let mem: Arc<Mem> = Arc::new(Mem(Mutex::new(Vec::new())));
+        // off, and 0 days: a runner failure reads nothing
+        for (on, days) in [(false, 7), (true, 0)] {
+            let (b, _, reads) = with_logs(
+                Fake {
+                    fail_at: Some("end"),
+                    ..Fake::default()
+                },
+                on,
+                days,
+                mem.clone(),
+            );
+            let e = b.run_one(&group(), &mut |_| Ok(())).unwrap_err();
+            assert_eq!(e, "end failed", "{on} {days}");
+            assert_eq!(*reads.lock().unwrap(), 0, "{on} {days}");
+        }
+        // no failed-log settings at all
+        let f = Fake {
+            fail_at: Some("end"),
+            ..Fake::default()
+        };
+        let reads = f.reads.clone();
+        let (b, _) = backend(f);
+        assert_eq!(
+            b.run_one(&group(), &mut |_| Ok(())).unwrap_err(),
+            "end failed"
+        );
+        assert_eq!(*reads.lock().unwrap(), 0);
+        // enabled: a failure before the runner started, and a success, read nothing
+        for step in ["create", "start", "provision", "ready"] {
+            let (b, _, reads) = with_logs(
+                Fake {
+                    fail_at: Some(step),
+                    ..Fake::default()
+                },
+                true,
+                7,
+                mem.clone(),
+            );
+            assert!(b.run_one(&group(), &mut |_| Ok(())).is_err());
+            assert_eq!(*reads.lock().unwrap(), 0, "{step}");
+        }
+        let (b, _, reads) = with_logs(Fake::default(), true, 7, mem.clone());
+        b.run_one(&group(), &mut |_| Ok(())).unwrap();
+        let (b2, _, reads2) = with_logs(Fake::default(), true, 7, mem.clone());
+        assert!(
+            b2.run_one(&group(), &mut |_| Err("delivery failed".into()))
+                .is_err()
+        );
+        assert_eq!((*reads.lock().unwrap(), *reads2.lock().unwrap()), (0, 0));
+        assert!(mem.0.lock().unwrap().is_empty(), "something was written");
+        // control: the same failure with the switch on and 7 days does read
+        let (b, _, reads) = with_logs(
+            Fake {
+                fail_at: Some("end"),
+                ..Fake::default()
+            },
+            true,
+            7,
+            mem.clone(),
+        );
+        assert!(b.run_one(&group(), &mut |_| Ok(())).is_err());
+        assert_eq!(*reads.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_log_that_cannot_be_read_or_kept_never_changes_the_failure_or_stops_the_destroy() {
+        let (b, calls, _) = with_logs(
+            Fake {
+                fail_at: Some("end"),
+                read_fails: true,
+                ..Fake::default()
+            },
+            true,
+            7,
+            Arc::new(Mem(Mutex::new(Vec::new()))),
+        );
+        let e = b.run_one(&group(), &mut |_| Ok(())).unwrap_err();
+        assert_eq!(e, "end failed; failed-run logs not read: no session");
+        assert!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.starts_with("destroy "))
+        );
+        let (b, calls, _) = with_logs(
+            Fake {
+                fail_at: Some("end"),
+                logs: vec![LogFile {
+                    name: "a.log".into(),
+                    bytes: b"x".to_vec(),
+                }],
+                ..Fake::default()
+            },
+            true,
+            7,
+            Arc::new(Broken),
+        );
+        let e = b.run_one(&group(), &mut |_| Ok(())).unwrap_err();
+        assert_eq!(e, "end failed; failed-run logs not kept: disk full");
+        assert!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.starts_with("destroy "))
+        );
+    }
+
+    #[test]
+    fn the_log_read_script_reads_only_names_sizes_and_the_diag_folder_and_carries_no_password() {
+        let s = host().script_read_logs("antspawn-run-g-0").unwrap();
+        assert!(
+            s.contains("Invoke-Command -VMName 'antspawn-run-g-0'"),
+            "{s}"
+        );
+        assert!(s.contains("-ArgumentList 'C:\\runner',8,131073"), "{s}");
+        assert!(
+            s.contains("'_diag'") && s.contains("-Filter '*.log'") && s.contains("'FILE '"),
+            "{s}"
+        );
+        assert!(
+            !s.contains("Remove-") && !s.contains("Set-Content") && !s.contains("Out-File"),
+            "{s}"
+        );
+        assert!(host().script_read_logs("not-ours").is_err());
+        assert!(
+            host()
+                .script_read_logs("antspawn-run-g-0'; calc; '")
+                .is_err()
         );
     }
 
@@ -818,6 +1191,7 @@ mod tests {
                 memory_mb: 4096,
                 vcpus: 2,
                 secret_dir: std::path::PathBuf::from(r"C:\Users\x\AppData\Local\antspawn\guests"),
+                runner_dir: r"C:\runner".into(),
             },
         }
     }

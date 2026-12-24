@@ -7,3 +7,6 @@ guest_address = "10.77.1.2"
 proxy = "10.77.1.1:3128"
 memory_mb = 4096
 vcpus = 2
+# Failed-run logs (off unless set; local copies of the runner's _diag logs, redacted before they are written; 0 days keeps nothing):
+# collect_failed_logs = true
+# failed_log_retention_days = 7

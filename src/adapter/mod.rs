@@ -7,6 +7,7 @@ pub mod command;
 pub mod config_file;
 pub mod dispatch;
 pub mod egress_policy;
+pub mod failed_logs;
 pub mod github;
 pub mod github_client;
 pub mod guest_secret;

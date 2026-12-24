@@ -189,6 +189,45 @@ mod tests {
         assert!(t.log.lock().unwrap().is_empty());
     }
 
+    struct Ender(Vec<Outcome>);
+    impl Dispatch for Ender {
+        fn busy(&self) -> bool {
+            false
+        }
+        fn dispatch(&mut self, _: &RunnerGroup, _: &QueuedJob, _: Secret) -> Result<(), String> {
+            Ok(())
+        }
+        fn finished(&mut self) -> Vec<Outcome> {
+            std::mem::take(&mut self.0)
+        }
+    }
+
+    fn outcome(id: u64) -> Outcome {
+        Outcome {
+            job_id: id,
+            result: Ok(String::new()),
+            nothing_ran: false,
+        }
+    }
+
+    #[test]
+    fn what_every_launcher_finished_is_reported_once_in_launcher_order() {
+        let mut r = RoutingDispatch::new()
+            .with("windows-sandbox", Box::new(Ender(vec![outcome(3)])))
+            .unwrap()
+            .with("account", Box::new(Ender(vec![outcome(1), outcome(2)])))
+            .unwrap();
+        let ids: Vec<u64> = r.finished().iter().map(|o| o.job_id).collect();
+        assert_eq!(
+            ids,
+            [1, 2, 3],
+            "the account launcher sorts before windows-sandbox"
+        );
+        assert!(r.finished().is_empty(), "each outcome is reported once");
+        // Control: with nothing registered nothing is reported
+        assert!(RoutingDispatch::new().finished().is_empty());
+    }
+
     #[test]
     fn a_launcher_registered_twice_is_refused() {
         let t = rig();

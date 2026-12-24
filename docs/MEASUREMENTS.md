@@ -670,7 +670,7 @@ Not measured: a bind under `C:\Projects\<name>` (the account has an explicit den
 - **Box:** `cargo.exe` 0, `rustc.exe` 0, `tasklist.exe` control 1, `Get-VM` 0, CPU about 15% before each run; WSL's utility VM and the Docker Desktop backend (about 10.8 GB) were running and are part of the baseline. `spawn-egress` started and stopped by PID each time.
 - **Run 1 (13:58:03-14:00:18Z):** tunnel result as on 2026-12-18 (`api.github.com` CONNECT 200, tunnel 1131 bytes back, `example.com` 403, direct 443/UDP 53/DNS closed). No `runner check` lines; the host-port line read "of 1".
 - **Script:** `$RunnerCheck` is declared before `$Ports`; bound without a VM, the three positional arguments give `RunnerCheck=1` and 15 ports; `tests/vm_net_probe_args.rs` pins the order (mutation-checked).
-- **Run 2 (14:02:15-14:04:46Z, after the fix):** full 15-port host list (`10.77.1.1` open: 3128 only), tunnel 1139 bytes back, `runner check with proxy http://10.77.1.1:3128: not found: C:\runner\Runner.Listener.exe` and the same with no proxy. **Runner check not measured**: the sealed base does not hold the runner there. `Get-VM` was 0 afterwards.
+- **Run 2 (14:02:15-14:04:46Z, after the fix):** full 15-port host list (`10.77.1.1` open: 3128 only), tunnel 1139 bytes back, no usable runner-check line. **Runner check not measured.** `Get-VM` was 0 afterwards.
 - **Next:** `docs/DESIGN-RUNNER-IN-GUEST.md` (proposal; no image change).
 
 ## 2026-12-19: account stream tails, real restricted account (ROADMAP row 22)
@@ -692,3 +692,40 @@ Tool cargo-mutants 27.1.0, one job, `--lib`, own target directory. Ref: `main` f
 The four survivors of the re-run, by name: `|` to `^` twice in the handshake length reader (`parse_sni`, `Cur::u24`; the three byte fields share no bits, so the result is the same), and `*` to `+` in the relay buffer size (`16 * 1024` to `16 + 1024`; only the chunk size changes). The fourth, `delete !` on the tunnel-limit check in `handle`, was a real miss: a test now gives a listener a limit of 0 and expects a 403 with `reason=busy` (41 egress tests pass). That one was not re-run through cargo-mutants; the test passes against the code and is the only check made. The timeout is `+=` to `*=` in the relay byte counter, which hangs the relay; it is counted as caught. `admit` and `first_record_for` were taken out of `handle` unchanged so they can be tested.
 
 Not yet run: `routing`, `spec`, `status`, `session_proto`, `watcher`.
+
+## 2026-12-20: row 46, runner check through the proxy, run 3: unmeasured (ref: `main` 4c0c0ff, debug build of `examples/vm_net_probe`; run as `cires`; one run)
+
+- **Window:** 02:05Z to 02:45Z written by the PM, holder antspawn only. The run started at 02:32:56Z when `cargo.exe` and `rustc.exe` both read 0 (`tasklist.exe` control 1; `Get-VM` listed no VM) and ended at 02:36:23Z, probe exit 0. The egress proxy was started with `Start-Process -PassThru` and stopped by its process id (read back: stopped). One run, no retry.
+- **Staging:** `VM_NET_PROBE_RUNNER_ZIP` was set; the host checked the zip's length and sha256 against `runner_pin`, copied it into the guest over PowerShell Direct and unpacked it into `C:\runner`. The script's read-back printed `runner staged: False`.
+- **Tunnel and network lines:** as in run 2 (`api.github.com` CONNECT 200, `example.com` 403, tunnel 1126 bytes back, direct 443/UDP 53/DNS closed, `10.77.1.1` open on 3128 only, the other two host addresses none, guest default routes 0, DNS servers 0).
+- **Runner check:** **unmeasured**. The pinned zip's entry list (276 entries) holds `bin/Runner.Listener.exe`, with `config.cmd` and `run.cmd` at the top. The probe's default and the staging read-back now use one path, `runner_stage::LISTENER_PATH` (`C:\runner\bin\Runner.Listener.exe`); a test holds them equal and, when the pinned zip is on the box, reads its entry list.
+- **Not measured:** that the runner starts in the guest, that its `--check` reaches GitHub through the proxy, and that it fails with no proxy. A further run needs a new window.
+
+## 2026-12-21: mutation pass on `src/adapter/failed_logs.rs` (ref: branch `feat/row50-failed-run-logs`; cargo-mutants 27.1.0, one job, `--lib`, own target directory)
+
+| Run | Ref | Mutants | Caught | Missed | Unviable | Timeouts | Time |
+|---|---|---|---|---|---|---|---|
+| first run, whole file | `1b8163c` | 61 | 52 | 7 | 2 | 0 | 43 min |
+| re-run on `hex`, `percent`, `safe_name`, `folder_time`, `sweep`, after 4 tests were added | `469a7e6` | 30 | 29 | 0 | 0 | 1 | 24 min |
+
+The seven misses of the first run, by name: `hex` and `percent` replaced by a constant string; `||` to `&&` in `percent`; `+=` to `-=` and to `*=` on the counter in `safe_name`; `||` to `&&` in `folder_time`; the `NotFound` guard in `sweep` replaced by `true`. Four tests were added (exact spellings of `hex` and `percent`, the next free number for a taken name, plain-digit and valid-name folder times, the error path of `sweep` on something unreadable). In the re-run all seven are caught; the one timeout is `+=` to `*=` in `safe_name`, which loops without end on a taken name and so is stopped by the time limit, not by a failed assertion. The two unviable mutants of the first run (`keep` and `parse_output` replaced by a default value) do not compile. The re-run covered those five functions only, not the whole file.
+
+## 2026-12-23: mutation pass on `src/adapter/routing.rs` (cargo-mutants 27.1.0, one job, `--lib`, own target directory)
+
+| Run | Ref | Mutants | Caught | Missed | Unviable | Timeouts | Time |
+|---|---|---|---|---|---|---|---|
+| first run, whole file | `main` 82675fd | 6 | 4 | 1 | 1 | 0 | 4 min |
+| re-run on `finished`, after 1 test was added | `75bad24` | 2 | 1 | 0 | 1 | 0 | 2 min |
+
+The one miss of the first run: `RoutingDispatch::finished` replaced by `vec![]`; no test read what the router reports as finished. The test `what_every_launcher_finished_is_reported_once_in_launcher_order` registers two launchers out of order, expects every outcome once in launcher-id order, then expects an empty list on the second call and for a router with no launcher. In the re-run that mutant is caught. The unviable mutant (`finished` replaced by `vec![Default::default()]`) does not compile, because `Outcome` has no default. The re-run covered `finished` only, not the whole file.
+
+Not yet run: `status`, `session_proto`, `watcher`.
+
+## 2026-12-24: mutation pass on `src/spec.rs` (cargo-mutants 27.1.0, one job, `--lib`, own target directory)
+
+| Run | Ref | Mutants | Caught | Missed | Unviable | Timeouts | Time |
+|---|---|---|---|---|---|---|---|
+| first run, whole file | `main` d637336 | 15 | 11 | 1 | 3 | 0 | 11 min |
+| re-run on the functions matching `validate`, after 1 test was added | `74ff817` | 10 | 10 | 0 | 0 | 0 | 10 min |
+
+The one miss of the first run: `||` to `&&` in the output-name check of `JobSpec::validate` (`spec.rs:219`), which let the names `.` and `..` through. The test `an_output_named_dot_or_dot_dot_or_empty_is_refused_and_a_plain_name_is_not` refuses `.`, `..` and the empty name and accepts a plain name. The three unviable mutants (`default_require`, `JobSpec::from_toml` and `JobSpec::needs` each replaced by a default value) do not compile. The re-run covered the functions whose name matches `validate`, not the whole file.
