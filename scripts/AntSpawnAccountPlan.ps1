@@ -26,3 +26,10 @@ function Get-TaskArgument {
     param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$DefaultRoot)
     if ($Root -eq $DefaultRoot) { 'serve' } else { '--root "' + $Root + '" serve' }
 }
+
+# The text of runner.toml. Every string value is quoted: the runner's TOML parser refuses a bare one
+# (tests/account_setup_plan.rs reads this text through that parser).
+function Get-RunnerToml {
+    param([Parameter(Mandatory)][int]$MaxTimeS, [Parameter(Mandatory)][int]$MaxRamMb, [Parameter(Mandatory)][string]$AccountName)
+    "max_time_s = $MaxTimeS`nmax_ram_mb = $MaxRamMb`ncleanup_account = '$AccountName'`n"
+}

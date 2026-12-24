@@ -138,7 +138,7 @@ Step "work: the account only" {
     Acl $plan[3].Path $plan[3].Args
 }
 Step "runner.toml: max_time_s=$MaxTimeS max_ram_mb=$MaxRamMb cleanup_account=$AccountName (admin-written; the account cannot change it)" {
-    Set-Content -Path "$Root\runner.toml" -Value "max_time_s = $MaxTimeS`nmax_ram_mb = $MaxRamMb`ncleanup_account = $AccountName`n" -Encoding ascii
+    Set-Content -Path "$Root\runner.toml" -Value (Get-RunnerToml -MaxTimeS $MaxTimeS -MaxRamMb $MaxRamMb -AccountName $AccountName) -Encoding ascii
 }
 foreach ($p in $DenyPath) {
     Step "deny the account all access to $p (WARNING: the ACE propagates to EVERY file and folder under $p, which can take minutes on a large tree; it affects only $AccountName, no other user or lane)" { Acl $p @('/deny', "*${sid}:(OI)(CI)F") }

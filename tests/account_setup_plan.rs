@@ -83,3 +83,18 @@ foreach ($p in $ast.ParamBlock.Parameters) {
         "{out}"
     );
 }
+
+#[test]
+fn the_runner_toml_the_script_writes_is_read_by_the_real_parser() {
+    let out = ps(r#"
+. '{DIR}\AntSpawnAccountPlan.ps1'
+[Console]::Out.Write((Get-RunnerToml -MaxTimeS 600 -MaxRamMb 4096 -AccountName 'antspawn-run-al'))
+"#);
+    let cfg = antspawn::runner::RunnerConfig::from_toml(&out).expect("the script's text parses");
+    assert_eq!(cfg.max_time_s, 600);
+    assert_eq!(cfg.max_ram_mb, 4096);
+    assert_eq!(cfg.cleanup_account.as_deref(), Some("antspawn-run-al"));
+    // Control: the text the script wrote before the fix (bare name) is refused by the same parser.
+    let bare = "max_time_s = 600\nmax_ram_mb = 4096\ncleanup_account = antspawn-run-al\n";
+    assert!(antspawn::runner::RunnerConfig::from_toml(bare).is_err());
+}
