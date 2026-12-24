@@ -332,6 +332,20 @@ name='spawn-result.json'
     }
 
     #[test]
+    fn an_output_named_dot_or_dot_dot_or_empty_is_refused_and_a_plain_name_is_not() {
+        for bad in [".", "..", ""] {
+            let t = format!("[job]\nname='a'\ncmd=['x']\n[[output]]\nguest='/o'\nname='{bad}'\n");
+            assert!(
+                matches!(JobSpec::from_toml(&t), Err(SpecError::BadOutputName(_))),
+                "`{bad}` must be refused"
+            );
+        }
+        // Control: a plain name passes the same check.
+        let ok = "[job]\nname='a'\ncmd=['x']\n[[output]]\nguest='/o'\nname='report.txt'\n";
+        assert!(JobSpec::from_toml(ok).is_ok());
+    }
+
+    #[test]
     fn empty_cmd_and_name_are_refused() {
         assert!(matches!(
             JobSpec::from_toml("[job]\nname='a'\ncmd=[]\n"),
