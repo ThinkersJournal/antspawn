@@ -21,6 +21,12 @@
 .PARAMETER DenyPath      Paths the account must not read (ACL deny). Default: C:\Projects.
 .PARAMETER MaxTimeS      Longest job time limit the runner accepts.
 .PARAMETER MaxRamMb      Largest per-process memory limit the runner accepts.
+.PARAMETER AccountName  The restricted account. Default `antspawn-run` (the live runner account). A second account for another launcher user
+                 (e.g. one CI runner account): `-AccountName antspawn-run-x -TaskName AntSpawnRunnerX -Root C:\ProgramData\antspawn-x -LauncherUser <that user>`;
+                 point `spawn` at it with ANTSPAWN_ACCOUNT, ANTSPAWN_TASK and ANTSPAWN_ROOT (the same three values). The three must be
+                 all defaults or all new: the script refuses a mix, so the live account, task and folders are never touched by a second setup.
+.PARAMETER TaskName     The scheduled task. Default `AntSpawnRunner` (must equal `antspawn::runner::TASK_NAME`).
+.PARAMETER Root         The account's folder (spool, results, work, runner.toml). Default `%ProgramData%\antspawn`.
 #>
 [CmdletBinding()]
 param(
@@ -29,15 +35,25 @@ param(
     [string]$LauncherUser = "$env:USERDOMAIN\$env:USERNAME",
     [string[]]$DenyPath = @('C:\Projects'),
     [int]$MaxTimeS = 600,
-    [int]$MaxRamMb = 4096
+    [int]$MaxRamMb = 4096,
+    [ValidatePattern('^[A-Za-z0-9._-]{1,20}$')][string]$AccountName = 'antspawn-run',
+    [ValidatePattern('^[A-Za-z0-9._-]{1,64}$')][string]$TaskName = 'AntSpawnRunner',      # the default must equal antspawn::runner::TASK_NAME
+    [string]$Root = (Join-Path $env:ProgramData 'antspawn')
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'AntSpawnSandboxPkg.ps1')
 . (Join-Path $PSScriptRoot 'AntSpawnTaskSd.ps1')
+. (Join-Path $PSScriptRoot 'AntSpawnAccountPlan.ps1')
 
-$AccountName = 'antspawn-run'
-$TaskName = 'AntSpawnRunner'      # must equal antspawn::runner::TASK_NAME
-$Root = Join-Path $env:ProgramData 'antspawn'
+$DefaultRoot = Join-Path $env:ProgramData 'antspawn'
+$Root = [IO.Path]::GetFullPath($Root).TrimEnd('\')
+# The three names are all today's (the one live runner account) or none of them is: a mixed set would re-register the live task
+# under another account, or put another account's folders under the live one's root.
+$isDefault = @(($AccountName -eq 'antspawn-run'), ($TaskName -eq 'AntSpawnRunner'), ($Root -eq $DefaultRoot))
+if (($isDefault -contains $true) -and ($isDefault -contains $false)) {
+    throw "-AccountName, -TaskName and -Root must all keep their defaults (the live runner) or all be set to new values; got account=$AccountName task=$TaskName root=$Root."
+}
+if ($Root.StartsWith((Join-Path $env:SystemDrive 'Users'), [StringComparison]::OrdinalIgnoreCase)) { throw "-Root $Root is under C:\Users: the restricted account cannot use a user profile." }
 $BinDir = [IO.Path]::GetFullPath($BinDir)
 $Exe = Join-Path $BinDir 'spawn-runner.exe'
 $usersRoot = Join-Path $env:SystemDrive 'Users'
@@ -106,20 +122,23 @@ Step "create $Root with spool, results, work" {
     foreach ($d in @($Root, "$Root\spool", "$Root\results", "$Root\work")) { New-Item -ItemType Directory -Force $d | Out-Null }
 }
 Step "root: admins+SYSTEM full; account and $LauncherUser read-only; no inheritance from ProgramData" {
-    Acl $Root @('/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F',
-        "*${sid}:(OI)(CI)RX", "${LauncherUser}:(OI)(CI)RX")
+    $plan = @(Get-AccountAclPlan -Root $Root -Sid $sid -LauncherUser $LauncherUser)
+    Acl $plan[0].Path $plan[0].Args
 }
 Step "spool: only $LauncherUser writes; the account reads" {
-    Acl "$Root\spool" @('/grant:r', "${LauncherUser}:(OI)(CI)M", "*${sid}:(OI)(CI)RX")
+    $plan = @(Get-AccountAclPlan -Root $Root -Sid $sid -LauncherUser $LauncherUser)
+    Acl $plan[1].Path $plan[1].Args
 }
 Step "results: the account writes; $LauncherUser reads and deletes its own job dirs" {
-    Acl "$Root\results" @('/grant:r', "*${sid}:(OI)(CI)M", "${LauncherUser}:(OI)(CI)(RX,D,DC)")
+    $plan = @(Get-AccountAclPlan -Root $Root -Sid $sid -LauncherUser $LauncherUser)
+    Acl $plan[2].Path $plan[2].Args
 }
 Step "work: the account only" {
-    Acl "$Root\work" @('/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', "*${sid}:(OI)(CI)M")
+    $plan = @(Get-AccountAclPlan -Root $Root -Sid $sid -LauncherUser $LauncherUser)
+    Acl $plan[3].Path $plan[3].Args
 }
 Step "runner.toml: max_time_s=$MaxTimeS max_ram_mb=$MaxRamMb cleanup_account=$AccountName (admin-written; the account cannot change it)" {
-    Set-Content -Path "$Root\runner.toml" -Value "max_time_s = $MaxTimeS`nmax_ram_mb = $MaxRamMb`ncleanup_account = $AccountName`n" -Encoding ascii
+    Set-Content -Path "$Root\runner.toml" -Value (Get-RunnerToml -MaxTimeS $MaxTimeS -MaxRamMb $MaxRamMb -AccountName $AccountName) -Encoding ascii
 }
 foreach ($p in $DenyPath) {
     Step "deny the account all access to $p (WARNING: the ACE propagates to EVERY file and folder under $p, which can take minutes on a large tree; it affects only $AccountName, no other user or lane)" { Acl $p @('/deny', "*${sid}:(OI)(CI)F") }
@@ -162,7 +181,7 @@ Step "grant $AccountName the right 'Log on as a batch job' (SeBatchLogonRight)" 
 }
 
 # --- no network for the account --------------------------------------------------------------------
-$fw = "antspawn-run: block all outbound"
+$fw = "${AccountName}: block all outbound"
 Step "firewall: block outbound for the account ($fw)" {
     if (-not (Get-NetFirewallRule -DisplayName $fw -ErrorAction SilentlyContinue)) {
         New-NetFirewallRule -DisplayName $fw -Direction Outbound -Action Block `
@@ -173,7 +192,8 @@ Step "firewall: block outbound for the account ($fw)" {
 # --- the task, run AS the account; $LauncherUser may run it but not change it ----------------------
 Step "register task ${TaskName} (serve as ${AccountName}); ${LauncherUser} may run it" {
     # Always (re-)registered: the password was just replaced, so an old task would hold a stale one. -Force overwrites it.
-    $action = New-ScheduledTaskAction -Execute $Exe -Argument 'serve'
+    $taskArgument = Get-TaskArgument -Root $Root -DefaultRoot $DefaultRoot
+    $action = New-ScheduledTaskAction -Execute $Exe -Argument $taskArgument
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2) `
         -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     $def = New-ScheduledTask -Action $action -Settings $settings
@@ -183,7 +203,7 @@ Step "register task ${TaskName} (serve as ${AccountName}); ${LauncherUser} may r
     $svc2.Connect()
     $t = $svc2.GetFolder('\').GetTask($TaskName)
     # Admins and SYSTEM full control; the launcher user may read and run (GR GX) and nothing else.
-    $t.SetSecurityDescriptor("D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;$launcherSid)", 0)
+    $t.SetSecurityDescriptor((Get-TaskSdText -LauncherSid $launcherSid), 0)
 }
 $plain = $null
 
@@ -213,7 +233,7 @@ Check "user $AccountName is in no group beyond Users" {
     -not ($g | Where-Object Name -ne 'Users')
 }
 Check "task $TaskName runs as $AccountName" { (Get-ScheduledTask -TaskName $TaskName).Principal.UserId -match "$AccountName$" }
-Check "task action is `"$Exe`" serve" { $a = (Get-ScheduledTask -TaskName $TaskName).Actions[0]; ($a.Execute -eq $Exe) -and ($a.Arguments -eq 'serve') }
+Check "task action is `"$Exe`" with its serve argument" { $a = (Get-ScheduledTask -TaskName $TaskName).Actions[0]; ($a.Execute -eq $Exe) -and ($a.Arguments -eq (Get-TaskArgument -Root $Root -DefaultRoot $DefaultRoot)) }
 Check "task allows $LauncherUser to run it" {
     $sd = (New-Object -ComObject Schedule.Service | ForEach-Object { $_.Connect(); $_.GetFolder('\').GetTask($TaskName) }).GetSecurityDescriptor(4)
     # Numeric, not the text 'GRGX': Windows prints the mask it was given back as 0x1200a9 once the task is re-registered (same fix as runner-account-setup.ps1, 0.0.61).
