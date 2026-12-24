@@ -719,4 +719,13 @@ The seven misses of the first run, by name: `hex` and `percent` replaced by a co
 
 The one miss of the first run: `RoutingDispatch::finished` replaced by `vec![]`; no test read what the router reports as finished. The test `what_every_launcher_finished_is_reported_once_in_launcher_order` registers two launchers out of order, expects every outcome once in launcher-id order, then expects an empty list on the second call and for a router with no launcher. In the re-run that mutant is caught. The unviable mutant (`finished` replaced by `vec![Default::default()]`) does not compile, because `Outcome` has no default. The re-run covered `finished` only, not the whole file.
 
-Not yet run: `spec`, `status`, `session_proto`, `watcher`.
+Not yet run: `status`, `session_proto`, `watcher`.
+
+## 2026-12-24: mutation pass on `src/spec.rs` (cargo-mutants 27.1.0, one job, `--lib`, own target directory)
+
+| Run | Ref | Mutants | Caught | Missed | Unviable | Timeouts | Time |
+|---|---|---|---|---|---|---|---|
+| first run, whole file | `main` d637336 | 15 | 11 | 1 | 3 | 0 | 11 min |
+| re-run on the functions matching `validate`, after 1 test was added | `74ff817` | 10 | 10 | 0 | 0 | 0 | 10 min |
+
+The one miss of the first run: `||` to `&&` in the output-name check of `JobSpec::validate` (`spec.rs:219`), which let the names `.` and `..` through. The test `an_output_named_dot_or_dot_dot_or_empty_is_refused_and_a_plain_name_is_not` refuses `.`, `..` and the empty name and accepts a plain name. The three unviable mutants (`default_require`, `JobSpec::from_toml` and `JobSpec::needs` each replaced by a default value) do not compile. The re-run covered the functions whose name matches `validate`, not the whole file.
