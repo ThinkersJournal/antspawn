@@ -738,4 +738,15 @@ The one miss of the first run: `||` to `&&` in the output-name check of `JobSpec
 
 Caught: `render` replaced by an empty string and by `"xyzzy"`, and `write` replaced by `Ok(())`. The one unviable mutant (`Lock::acquire` replaced by `Ok(Default::default())`) does not compile, because `Lock` has no default. Nothing was missed, so no test was added and there is no re-run.
 
-Not yet run: `session_proto`, `watcher`.
+## 2026-12-25: mutation pass on `src/session_proto.rs` (cargo-mutants 27.1.0, one job, `--lib`, own target directory)
+
+| Run | Ref | Mutants | Caught | Missed | Unviable | Timeouts | Time |
+|---|---|---|---|---|---|---|---|
+| first run, whole file, time limit 42 s | `main` a18161e | 34 | 23 | 4 | 5 | 2 | 24 min |
+| re-run, whole file, time limit 120 s, after 3 tests were added | `82d9410` | 34 | 27 | 0 | 5 | 2 | 26 min |
+
+The four misses of the first run: `*` to `+` in the `MAX_CHUNK` constant (`session_proto.rs:88`); the `Response::Error` arm of `Response::into_outcome` deleted (`:246`); `>` to `>=` in the size check of `write_frame` (`:255`) and of `read_frame` (`:283`). Three tests were added: the chunk and list limits have their exact values; an error answer comes back as `ProtoError::Invalid` with its own message, and a file listing as `Invalid("not an exec result")`; a frame of exactly the largest size is written and read back, and one byte more is refused on write. In the re-run all four are caught.
+
+Timeouts: `*` to `/` in `MAX_CHUNK` (`:88`) timed out in both runs and is not confirmed caught. In the first run `>` to `<` in the size check of `read_frame` (`:283`) timed out; in the re-run it is caught, and `<` to `<=` in the header loop of `read_frame` (`:275`), caught in the first run, timed out. Other builds were running on the machine during both runs, so a timeout here says "stopped by the time limit", not "not caught". The five unviable mutants (`Request::exec`, `Response::from_outcome`, two `Ok((0|1, Default))` variants of `Response::into_outcome`, and `read_frame` replaced by `Ok(Some(Default::default()))`) do not compile. The re-run covered the whole file; no commit after `82d9410` changed `session_proto.rs`.
+
+Not yet run: `watcher`.
