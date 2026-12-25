@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "antspawn"
-version = "0.3.14"
+version = "0.3.15"
 dependencies = [
  "base64",
  "capant",
@@ -133,9 +133,9 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "capant"
-version = "0.1.32"
+version = "0.1.38"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2750579f8cf8a3e3318912589fd1a753ca5150fed364e84bcc83d68e681f9376"
+checksum = "b0f08131180062532c8ccc253b0c66031142a4404d823a84514c221e9bb7519d"
 
 [[package]]
 name = "cc"

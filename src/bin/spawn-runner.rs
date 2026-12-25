@@ -171,7 +171,7 @@ fn exec(layout: &Layout, id: &str) -> Result<(), String> {
         r.map_err(|e| fail(format!("mount `{}`: {e}", m.guest)))?;
     }
 
-    let cleanup = take_baseline(&cfg, &results).map_err(&fail)?;
+    let cleanup = take_baseline(&cfg, &results).map_err(fail)?;
     let job = sandbox::contain(spec.limits.ram_mb).map_err(|e| fail(format!("job object: {e}")))?;
 
     let cwd = spec
@@ -361,7 +361,7 @@ fn session(layout: &Layout, id: &str) -> Result<(), String> {
         Some(r) => antspawn::session_host::bind_root(r, layout).map_err(fail)?,
         None => work.clone(),
     };
-    let cleanup = take_baseline(&cfg, &results).map_err(&fail)?;
+    let cleanup = take_baseline(&cfg, &results).map_err(fail)?;
     let job = sandbox::contain(None).map_err(|e| fail(format!("job object: {e}")))?;
 
     // The pipe is created inside the job, so the host dies with everything else it started.
