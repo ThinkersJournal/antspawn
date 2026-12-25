@@ -551,4 +551,58 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn the_chunk_limit_is_half_a_mebibyte_and_the_list_page_size_is_fixed() {
+        assert_eq!(MAX_CHUNK, 524_288);
+        assert_eq!(MAX_LIST, 2000);
+    }
+
+    #[test]
+    fn an_error_answer_comes_back_as_an_invalid_error_with_its_own_message() {
+        let answer = Response::Error {
+            id: Some(3),
+            message: "no such file".into(),
+        };
+        match answer.into_outcome() {
+            Err(ProtoError::Invalid(m)) => assert_eq!(m, "no such file"),
+            other => panic!("expected the host's message, got {other:?}"),
+        }
+        // a different answer kind is refused with its own, different words
+        let files = Response::Files {
+            id: 1,
+            files: Vec::new(),
+            more: false,
+        };
+        match files.into_outcome() {
+            Err(ProtoError::Invalid(m)) => assert_eq!(m, "not an exec result"),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_frame_of_exactly_the_largest_size_is_written_and_read_back() {
+        let with = |n: usize| Request::Exec {
+            id: 1,
+            cmd: vec!["x".repeat(n)],
+            cwd: None,
+            env: BTreeMap::new(),
+            time_s: None,
+        };
+        // the JSON around the one string is a fixed overhead; fill the rest to the limit
+        let overhead = serde_json::to_vec(&with(0)).unwrap().len();
+        let n = MAX_FRAME - overhead;
+        let exact = with(n);
+        assert_eq!(serde_json::to_vec(&exact).unwrap().len(), MAX_FRAME);
+        let mut buf = Vec::new();
+        write_frame(&mut buf, &exact).expect("a payload of exactly MAX_FRAME is allowed");
+        assert_eq!(buf.len(), 4 + MAX_FRAME);
+        let back = read_frame::<_, Request>(&mut Cursor::new(buf)).expect("read the largest frame");
+        assert_eq!(back, Some(exact));
+        // one byte more is refused on write
+        assert!(matches!(
+            write_frame(&mut Vec::new(), &with(n + 1)),
+            Err(ProtoError::BadLength(l)) if l == MAX_FRAME as u64 + 1
+        ));
+    }
 }
