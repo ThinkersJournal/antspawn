@@ -91,3 +91,7 @@ own elevated provisioning (account, task, ACLs) and, now ruled (board 341), the 
 
 1. Shim `--pipe` mode + tests (loopback-style, current user only). 2. `PipeTransport` + `AccountBackend` with fakes. 3. Setup script and the
 board question (PM). 4. Live run and the 3-run proof after provisioning (network ruled, board 341). Each slice one PR, each saying "not run live".
+
+## A second account beside the live one
+
+`scripts/account-setup.ps1 -Apply -BinDir <dir> -AccountName <a> -TaskName <t> -Root <r> -LauncherUser <u>` sets up one more restricted account: its own folder `<r>` (spool, results, work, `runner.toml`), its own task `<t>` running `spawn-runner --root <r> serve` as `<a>`, and only `<u>` may spool and trigger. The live account is not touched: the script refuses any mix of default and new values for the three names. `spawn` then needs `ANTSPAWN_ACCOUNT=<a>`, `ANTSPAWN_TASK=<t>` and `ANTSPAWN_ROOT=<r>`. Not verified on a machine: the elevated run, the task starting as the new account, and a job through it.

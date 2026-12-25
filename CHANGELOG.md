@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.14 — a second restricted account can be set up and used beside the live one
+
+`scripts/account-setup.ps1` takes `-AccountName`, `-TaskName` and `-Root` (defaults: `antspawn-run`, `AntSpawnRunner`, `%ProgramData%\antspawn`, so a run with none of them is the setup it always was). The three are all defaults or all new; a mix is refused, so a second setup cannot touch the live account, task or folders. The folder grants and the task descriptor now come from `scripts/AntSpawnAccountPlan.ps1`, and `tests/account_setup_plan.rs` holds the default grants equal to the text the script had before. `spawn` picks the account from `ANTSPAWN_ACCOUNT` and `ANTSPAWN_TASK` (with `ANTSPAWN_ROOT` for the folders): both or neither; a half-set or malformed pair is an error on every use, never a fall back to the default account. Nothing was run on a machine: the elevated setup for a second account is not part of this change.
+
 ## 0.3.13 — Test: output names `.` and `..` are refused
 
 A mutation pass on `src/spec.rs` (cargo-mutants 27.1.0, 15 mutants) found one the tests did not catch: the `.` and `..` output-name check in `JobSpec::validate` could be weakened without a test failing. A new test, `an_output_named_dot_or_dot_dot_or_empty_is_refused_and_a_plain_name_is_not`, covers it; a re-run on `validate` caught all 10 of its mutants. No code change outside the test module. Both runs are recorded in `docs/MEASUREMENTS.md`.
