@@ -628,4 +628,34 @@ pipe = "antspawn-r1"
         let rep = r.w.tick(0);
         assert!(!format!("{rep:?}").contains("jit"));
     }
+
+    #[test]
+    fn busy_follows_the_dispatcher() {
+        let r = rig();
+        assert!(!r.w.busy());
+        r.sink.busy.set(true);
+        assert!(r.w.busy());
+        r.sink.busy.set(false);
+        assert!(!r.w.busy());
+    }
+
+    #[test]
+    fn a_source_behind_a_reference_asks_the_source_and_passes_its_answer_on() {
+        let r = rig();
+        set(&r, "O/a", vec![job("O/a", 7, MINE)]);
+        r.src
+            .jobs
+            .borrow_mut()
+            .insert("O/b".into(), Err("api down".into()));
+        let by_ref = &r.src;
+        let got = <&Rc<Source> as JobSource>::queued(&by_ref, "O/a").unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].job_id, 7);
+        assert_eq!(r.src.polls.get(), 1);
+        assert!(matches!(
+            <&Rc<Source> as JobSource>::queued(&by_ref, "O/b"),
+            Err(MintError::Unavailable(_))
+        ));
+        assert_eq!(r.src.polls.get(), 2);
+    }
 }
