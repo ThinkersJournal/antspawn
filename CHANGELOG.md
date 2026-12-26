@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.16 — Tests for the session protocol limits and error answer (mutation pass on `session_proto.rs`)
+
+A mutation pass on `src/session_proto.rs` (34 mutants) found four that no test caught: the chunk limit's value, the error answer of `Response::into_outcome`, and the largest-frame boundary in `write_frame` and `read_frame`. Three tests now cover them; a re-run on the whole file catches all four. Two mutants still stop at the time limit rather than at a failed assertion. Results are in `docs/MEASUREMENTS.md`. No code outside the test module changed. Also takes `thiserror` 2.0.24 and `zip` 9.10.1 (the newest on crates.io); clippy with `-D warnings` and the 430 library tests pass on each.
+
 ## 0.3.15 — Mutation pass on `src/adapter/status.rs` (no misses); `capant` 0.1.38
 
 A mutation pass on `src/adapter/status.rs` (cargo-mutants 27.1.0, run at main d02fd77, 4 mutants) caught 3 and found 1 unviable (does not compile); none was missed, so no test or code changed. The run is recorded in `docs/MEASUREMENTS.md`. The direct dependency `capant` is raised from 0.1.32 to 0.1.38 (patch; the newest on crates.io when this was written), built, clippy-clean with `-D warnings`, 425 library tests passing. `thiserror` and `zip` are not in this change: their first bump attempt failed on a DNS resolution error and the rerun was still waiting for a build slot, so they go in the next change. `spawn-runner` passes its error closure by value (two call sites), which the current clippy requires; no behaviour change.
