@@ -1,0 +1,3 @@
+kind: Tests for `Watcher::busy` and the by-reference job source (mutation pass on `watcher.rs`)
+---
+A mutation pass on `src/adapter/watcher.rs` (28 mutants) found three that no test caught: `Watcher::busy` forced to true or false, and the by-reference `JobSource` returning an empty list. Two tests now cover them; a re-run on those lines catches all three. A fourth miss, `Dispatch::finished` replaced by an empty list, is equivalent to the default body and needs no test. The record also adds a third run on the two timed-out mutants of `session_proto.rs`: one is caught, the other is detected by failed assertions and by a hang. Results are in `docs/MEASUREMENTS.md`. No code outside the test module changed.
