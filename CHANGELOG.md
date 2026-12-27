@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.17 — Tests for `Watcher::busy` and the by-reference job source (mutation pass on `watcher.rs`)
+
+A mutation pass on `src/adapter/watcher.rs` (28 mutants) found three that no test caught: `Watcher::busy` forced to true or false, and the by-reference `JobSource` returning an empty list. Two tests now cover them; a re-run on those lines catches all three. A fourth miss, `Dispatch::finished` replaced by an empty list, is equivalent to the default body and needs no test. The record also adds a third run on the two timed-out mutants of `session_proto.rs`: one is caught, the other is detected by failed assertions and by a hang. Results are in `docs/MEASUREMENTS.md`. Dependencies: `configurant` 0.15.0 to 0.15.7 and `ureq` 3.6.0 to 3.6.1 (patch releases). No source code outside the test module changed.
+
 ## 0.3.16 — Tests for the session protocol limits and error answer (mutation pass on `session_proto.rs`)
 
 A mutation pass on `src/session_proto.rs` (34 mutants) found four that no test caught: the chunk limit's value, the error answer of `Response::into_outcome`, and the largest-frame boundary in `write_frame` and `read_frame`. Three tests now cover them; a re-run on the whole file catches all four. Two mutants still stop at the time limit rather than at a failed assertion. Results are in `docs/MEASUREMENTS.md`. No code outside the test module changed. Also takes `thiserror` 2.0.24 and `zip` 9.10.1 (the newest on crates.io); clippy with `-D warnings` and the 430 library tests pass on each.
