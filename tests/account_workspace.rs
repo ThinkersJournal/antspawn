@@ -473,7 +473,10 @@ fn bind_on_the_real_account_cannot_hard_link_another_trees_protected_file() {
     println!("control {:?} {}", control.exit, out(&control).trim());
     println!("link {:?} {}", link.exit, out(&link).trim());
     let made = a.join("stolen").exists();
-    Box::new(ws).close().unwrap();
+    // The control's two names are one file with more than one name: `close` leaves it and says so
+    // (the owner deletes both, then the kept entry is reclaimed).
+    let closed = Box::new(ws).close();
+    let deleted = [a.join("mine.txt"), a.join("mine2.txt")].map(fs::remove_file);
     let after = std::process::Command::new("icacls.exe")
         .arg(b.join("CLAUDE.md"))
         .output()
@@ -481,11 +484,20 @@ fn bind_on_the_real_account_cannot_hard_link_another_trees_protected_file() {
     let after = String::from_utf8_lossy(&after.stdout).into_owned();
     println!("{after}");
     other.revoke().unwrap();
+    // Only the entry `close` kept is left on file.
+    let retried = antspawn::bind::reclaim(&journal, &Icacls, &|_| false);
+    let kept = journal.entries().len();
     let _ = fs::remove_dir_all(&a);
     let _ = fs::remove_dir_all(&b);
     let _ = fs::remove_dir_all(&jdir);
     assert_eq!(control.exit, Exit::Code(0), "control: {}", out(&control));
     assert!(!made, "the link was made");
+    let err = closed.expect_err("a file with two names must be reported");
+    assert!(err.to_string().contains("mine2.txt"), "{err}");
+    assert!(deleted.iter().all(Result::is_ok), "{deleted:?}");
+    assert_eq!(retried.len(), 1, "{retried:?}");
+    assert!(retried[0].1.is_ok(), "{retried:?}");
+    assert_eq!(kept, 0);
     assert!(after.contains("antspawn-run"), "the deny is gone: {after}");
 }
 
@@ -614,4 +626,270 @@ fn chrono_free_utc() -> String {
         s % 60,
         d.subsec_millis()
     )
+}
+
+/// Owner and access list of `p`, one `owner=` line then one `rule=` line per entry.
+fn owner_and_rules(p: &std::path::Path) -> String {
+    let script = format!(
+        "$p='{}'; $k=if ([IO.Directory]::Exists($p)) {{ [IO.Directory] }} else {{ [IO.File] }}; \
+         $a=$k::GetAccessControl($p); 'owner=' + $a.GetOwner([Security.Principal.NTAccount]).Value; \
+         $a.GetAccessRules($true,$true,[Security.Principal.NTAccount]) | ForEach-Object {{ \
+         'rule=' + $_.IdentityReference.Value + ' ' + $_.AccessControlType + ' ' + $_.FileSystemRights + \
+         ' inherited=' + $_.IsInherited }}",
+        p.display()
+    );
+    let o = std::process::Command::new("powershell.exe")
+        .env_remove("PSModulePath")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).replace('\r', "")
+}
+
+fn owner_is(acl: &str, who: &str) -> bool {
+    let want = format!("\\{}", who.to_ascii_lowercase());
+    acl.lines()
+        .any(|l| l.starts_with("owner=") && l.to_ascii_lowercase().ends_with(&want))
+}
+
+fn names(acl: &str, who: &str) -> bool {
+    let want = format!("\\{} ", who.to_ascii_lowercase());
+    acl.lines()
+        .any(|l| l.starts_with("rule=") && l.to_ascii_lowercase().contains(&want))
+}
+
+/// Who owns what the account makes in a bound tree and what its list says, during the session and
+/// after `close`. Control: a file the launcher's user made is not the account's.
+#[test]
+fn bind_on_the_real_account_owner_and_list_of_created_files() {
+    let Some(acct) = ready() else { return };
+    let who = acct.bind_principal().expect("account name");
+    let real = tree("acl");
+    let jdir =
+        std::env::temp_dir().join(format!("antspawn-acctws-ajournal-{}", std::process::id()));
+    let journal = Journal::new(jdir.clone());
+    let mut ws = open_bound(
+        &acct,
+        &real,
+        Policy::default(),
+        &journal,
+        Box::new(Icacls),
+        &pid_alive,
+    )
+    .expect("bind");
+    let made = run(&mut ws, "mkdir d && echo made> d\\f.txt");
+    assert_eq!(made.exit, Exit::Code(0), "{}", out(&made));
+    let paths = [real.join("d"), real.join("d").join("f.txt")];
+    let during: Vec<_> = paths.iter().map(|p| owner_and_rules(p)).collect();
+    let mine = owner_and_rules(&real.join("a.txt"));
+    Box::new(ws).close().unwrap();
+    let after: Vec<_> = paths.iter().map(|p| owner_and_rules(p)).collect();
+    for (p, (d, a)) in paths.iter().zip(during.iter().zip(&after)) {
+        println!("{}\n during:\n{d} after:\n{a}", p.display());
+    }
+    println!("the launcher user's a.txt during:\n{mine}");
+    let _ = fs::remove_dir_all(&real);
+    let _ = fs::remove_dir_all(&jdir);
+    assert!(!owner_is(&mine, &who), "control: {mine}");
+    for d in &during {
+        assert!(
+            owner_is(d, &who),
+            "the account does not own what it made: {d}"
+        );
+    }
+    for a in &after {
+        assert!(!owner_is(a, &who), "still the account's after close: {a}");
+        assert!(!names(a, &who), "still named after close: {a}");
+    }
+}
+
+/// More protected paths and pinned folders than one ACL batch (50) holds: every one holds, not only
+/// the first batch. Control: an unprotected folder can be renamed.
+#[test]
+fn bind_on_the_real_account_holds_more_than_one_batch_of_protected_folders() {
+    let Some(acct) = ready() else { return };
+    let who = acct.bind_principal().expect("account name");
+    let real = tree("batch");
+    let pkg = |i: usize| real.join(format!("pkg{i:02}"));
+    for i in 0..60 {
+        fs::create_dir_all(pkg(i)).unwrap();
+        fs::write(pkg(i).join("CLAUDE.md"), "owner").unwrap();
+    }
+    fs::create_dir_all(real.join("free")).unwrap();
+    let jdir =
+        std::env::temp_dir().join(format!("antspawn-acctws-bjournal-{}", std::process::id()));
+    let journal = Journal::new(jdir.clone());
+    let t0 = std::time::Instant::now();
+    let mut ws = open_bound(
+        &acct,
+        &real,
+        Policy::default(),
+        &journal,
+        Box::new(Icacls),
+        &pid_alive,
+    )
+    .expect("bind");
+    println!("open with 60 pinned folders took {:?}", t0.elapsed());
+    let pinned = journal.entries().remove(0).1.unwrap().pinned.len();
+    for cmd in [
+        "for /d %d in (pkg*) do @ren %d moved-%d 2>nul",
+        "for /d %d in (pkg*) do @(echo account> %d\\CLAUDE.md) 2>nul",
+        "ren free free2",
+    ] {
+        let o = run(&mut ws, cmd);
+        println!("`{cmd}` -> {:?} {}", o.exit, out(&o).trim());
+    }
+    let held: Vec<usize> = (0..60)
+        .filter(|&i| {
+            fs::read_to_string(pkg(i).join("CLAUDE.md")).is_ok_and(|t| t.trim() == "owner")
+        })
+        .collect();
+    let free = real.join("free2").is_dir();
+    let t1 = std::time::Instant::now();
+    Box::new(ws).close().unwrap();
+    println!("close took {:?}", t1.elapsed());
+    let left: Vec<usize> = (0..60)
+        .filter(|&i| {
+            names(&owner_and_rules(&pkg(i)), &who)
+                || names(&owner_and_rules(&pkg(i).join("CLAUDE.md")), &who)
+        })
+        .collect();
+    let _ = fs::remove_dir_all(&real);
+    let _ = fs::remove_dir_all(&jdir);
+    assert_eq!(pinned, 60);
+    assert!(free, "control: an unprotected folder can be renamed");
+    assert_eq!(held.len(), 60, "moved or rewritten; held: {held:?}");
+    assert!(left.is_empty(), "still named after close: {left:?}");
+}
+
+/// The process [`bind_on_the_real_account_a_launcher_killed_during_open_is_reclaimed`] kills: it
+/// does nothing unless that test started it.
+#[test]
+fn bind_open_child() {
+    let (Some(root), Some(jdir)) = (
+        std::env::var_os("ANTSPAWN_TEST_BIND_ROOT"),
+        std::env::var_os("ANTSPAWN_TEST_BIND_JOURNAL"),
+    ) else {
+        return;
+    };
+    let ws = open_bound(
+        &Account::default(),
+        &PathBuf::from(root),
+        Policy::default(),
+        &Journal::new(PathBuf::from(jdir)),
+        Box::new(Icacls),
+        &pid_alive,
+    )
+    .expect("bind");
+    println!("OPENED");
+    std::thread::sleep(std::time::Duration::from_secs(120));
+    drop(ws);
+}
+
+/// Paths in `root`'s tree (itself included) with an EXPLICIT entry for `who`, as `icacls /T` lists
+/// them. An inherited entry (`(I)`) is not counted.
+fn explicit_entries(root: &std::path::Path, who: &str) -> Vec<String> {
+    let o = std::process::Command::new("icacls.exe")
+        .arg(root)
+        .arg("/T")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "icacls /T failed on {}", root.display());
+    let want = format!("\\{}:", who.to_ascii_lowercase());
+    String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .map(str::to_ascii_lowercase)
+        .filter(|l| l.contains(&want) && !l.contains(":(i)"))
+        .collect()
+}
+
+/// A launcher killed while `open` is at work leaves a record that `reclaim` clears. The kill comes
+/// on an observed state: the journal entry, the first deny, the first folder pin, the grant. Only
+/// the launcher is killed, so an ACL batch already running finishes on its own.
+#[test]
+fn bind_on_the_real_account_a_launcher_killed_during_open_is_reclaimed() {
+    let Some(acct) = ready() else { return };
+    let who = acct.bind_principal().expect("account name");
+    for stage in ["journal", "deny", "pin", "grant"] {
+        let real = tree(&format!("kill-{stage}"));
+        for i in 0..60 {
+            fs::create_dir_all(real.join(format!("pkg{i:02}"))).unwrap();
+            fs::write(real.join(format!("pkg{i:02}")).join("CLAUDE.md"), "owner").unwrap();
+        }
+        let jdir = std::env::temp_dir().join(format!(
+            "antspawn-acctws-kjournal-{stage}-{}",
+            std::process::id()
+        ));
+        let journal = Journal::new(jdir.clone());
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["bind_open_child", "--exact", "--nocapture"])
+            .env("ANTSPAWN_TEST_BIND_ROOT", &real)
+            .env("ANTSPAWN_TEST_BIND_JOURNAL", &jdir)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let acl = |p: &std::path::Path| {
+            let o = std::process::Command::new("icacls.exe")
+                .arg(p)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&o.stdout).to_ascii_lowercase()
+        };
+        let named = format!("\\{}:", who.to_ascii_lowercase());
+        let reached = || match stage {
+            "journal" => !journal.entries().is_empty(),
+            "deny" => acl(&real.join("pkg00").join("CLAUDE.md")).contains(&named),
+            "pin" => acl(&real.join("pkg00")).contains(&named),
+            _ => acl(&real).contains(&format!("{named}(oi)(ci)(m)")),
+        };
+        let t0 = std::time::Instant::now();
+        let mut seen = false;
+        while !seen && t0.elapsed().as_secs() < 90 {
+            seen = reached();
+            if !seen {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+        child.kill().unwrap();
+        let said = child.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&said.stdout).into_owned();
+        // Let a batch the dead launcher had started finish before reading.
+        std::thread::sleep(std::time::Duration::from_secs(15));
+        let left = explicit_entries(&real, &who).len();
+        let entries = journal.entries().len();
+        let reclaimed = antspawn::bind::reclaim(&journal, &Icacls, &pid_alive);
+        let cleared = explicit_entries(&real, &who);
+        let remaining = journal.entries().len();
+        println!(
+            "killed at {stage}: seen {seen}, opened {}, journal {entries}, paths named {left}; reclaim {:?}; after {}, journal {remaining}",
+            said.contains("OPENED"),
+            reclaimed.iter().map(|(_, r)| r).collect::<Vec<_>>(),
+            cleared.len()
+        );
+        let again = open_bound(
+            &acct,
+            &real,
+            Policy::default(),
+            &journal,
+            Box::new(Icacls),
+            &pid_alive,
+        )
+        .map(|ws| Box::new(ws).close());
+        let _ = fs::remove_dir_all(&real);
+        let _ = fs::remove_dir_all(&jdir);
+        assert!(seen, "control: the state `{stage}` was never seen");
+        assert!(
+            !said.contains("OPENED"),
+            "control: the kill came after open"
+        );
+        assert_eq!(entries, 1, "no journal entry to reclaim from");
+        if stage != "journal" {
+            assert!(left > 0, "control: there is something to reclaim");
+        }
+        assert!(reclaimed.iter().all(|(_, r)| r.is_ok()), "{reclaimed:?}");
+        assert!(cleared.is_empty(), "still named after reclaim: {cleared:?}");
+        assert_eq!(remaining, 0);
+        assert!(matches!(again, Ok(Ok(()))), "a new bind on the root failed");
+    }
 }

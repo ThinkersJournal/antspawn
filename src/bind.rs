@@ -257,7 +257,7 @@ const SCRUB: &str = "$ErrorActionPreference='Continue'; \
     $attr=[System.IO.File]::GetAttributes($p); \
     if ($attr -band [System.IO.FileAttributes]::ReparsePoint) { \
     $null = icacls.exe $p /setowner $me.Name /L /Q; if ($LASTEXITCODE) { $bad.Add($p) }; continue }; \
-    if ($skip -contains $p) { $bad.Add($p + ' (more than one name)'); continue }; \
+    if ($skip -contains $p) { $bad.Add($p + ' (more than one name, or its link count cannot be read)'); continue }; \
     $dir=[bool]($attr -band [System.IO.FileAttributes]::Directory); \
     $k=if ($dir) { [System.IO.Directory] } else { [System.IO.File] }; \
     $t=if ($dir) { 'System.Security.AccessControl.DirectorySecurity' } else { 'System.Security.AccessControl.FileSecurity' }; \
