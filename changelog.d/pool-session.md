@@ -1,3 +1,0 @@
-kind: account pool in `spawn session`, dependencies
----
-`spawn session` uses the account pool when `ANTSPAWN_POOL=account:task,...` is set: each session leases one account under `%ProgramData%\antspawn-pool` (or `ANTSPAWN_ROOT`). A malformed value, or a pool together with `ANTSPAWN_ACCOUNT`/`ANTSPAWN_TASK`, is refused, and `bind` mode is refused for the pool. Tested with fakes; no live pool run. `tests/account_pool.rs` now reads the pool tree the setup script makes (it read the single account's). `thiserror` 2.0.24 to 2.0.27; the other direct dependencies were at their newest crates.io versions on 2026-12-28.
