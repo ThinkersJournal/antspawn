@@ -62,6 +62,10 @@ and the like), nor rename, move or delete the folders that hold them. A protecte
 the harness reads those from `new_protected_paths`. At close, files the account made are taken back to their
 parent's access list without following links; one it locked to itself makes `close` fail by name.
 
-Not yet: the account pool (several restricted accounts, so sessions can run side by side) is not wired to the CLI, and `spawn adapter`'s live run is not measured end to end. No launcher
+With `ANTSPAWN_POOL=account:task,...` set, `spawn session` leases one account of the pool per session, so sessions
+can run side by side ([docs/ACCOUNT-POOL-SETUP.md](docs/ACCOUNT-POOL-SETUP.md)). Tested with fakes only: no live pool
+run has happened, and the pool serves `copy` mode and plain sessions, not `bind`.
+
+Not yet: `spawn adapter`'s live run is not measured end to end. No launcher
 other than the two above is in the matrix; a Hyper-V runner VM path sits behind `spawn adapter` instead
 ([docs/RUNNER-VM-PATH.md](docs/RUNNER-VM-PATH.md)), with its measurements in `docs/MEASUREMENTS.md`.

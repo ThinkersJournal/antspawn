@@ -209,12 +209,22 @@ impl AccountPool {
     /// The account is chosen here, so a workspace `bind` cannot know whom to grant before this call:
     /// the session does not report who was leased yet (a `principal` getter was removed as unused), and wiring the grant to it is a later slice.
     pub fn open_session_in(&self, root: Option<&Path>) -> Result<LeasedSession, LaunchError> {
+        self.open_with(|layout, identity| {
+            Account::with_identity(layout, identity).open_session_in(root)
+        })
+    }
+
+    /// Lease an account and let `open` start the session on its identity and tree. A failed `open`
+    /// releases the account.
+    pub(crate) fn open_with(
+        &self,
+        open: impl FnOnce(Layout, AccountIdentity) -> Result<Box<dyn Session>, LaunchError>,
+    ) -> Result<LeasedSession, LaunchError> {
         let lease = self.pool.acquire()?;
-        let launcher = Account::with_identity(
+        let inner = open(
             self.account_layout(&lease.identity().account),
             lease.identity().clone(),
-        );
-        let inner = launcher.open_session_in(root)?;
+        )?;
         Ok(LeasedSession {
             inner: Some(inner),
             _lease: lease,

@@ -16,7 +16,6 @@
 use antspawn::launchers::account::{Account, AccountIdentity};
 use antspawn::pool::AccountPool;
 use antspawn::probes::Probes;
-use antspawn::runner::Layout;
 use antspawn::{LaunchError, Launcher, Session};
 
 fn config() -> Option<(Vec<AccountIdentity>, String)> {
@@ -38,7 +37,7 @@ fn the_pool_is_concurrent_and_isolated_and_the_controls_fail() {
         );
         return;
     };
-    let layout = Layout::from_env();
+    let layout = antspawn::launchers::pooled::pool_layout();
     let p = Probes::new(probe);
 
     let pool = AccountPool::new(layout.clone(), members.clone()).expect("pool");
