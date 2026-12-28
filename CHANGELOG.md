@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.18 — account pool in `spawn session`, dependencies
+
+`spawn session` uses the account pool when `ANTSPAWN_POOL=account:task,...` is set: each session leases one account under `%ProgramData%\antspawn-pool` (or `ANTSPAWN_ROOT`). A malformed value, or a pool together with `ANTSPAWN_ACCOUNT`/`ANTSPAWN_TASK`, is refused, and `bind` mode is refused for the pool. Tested with fakes; no live pool run. `tests/account_pool.rs` now reads the pool tree the setup script makes (it read the single account's). `thiserror` 2.0.24 to 2.0.27; the other direct dependencies were at their newest crates.io versions on 2026-12-28.
+
 ## 0.3.17 — Tests for `Watcher::busy` and the by-reference job source (mutation pass on `watcher.rs`)
 
 A mutation pass on `src/adapter/watcher.rs` (28 mutants) found three that no test caught: `Watcher::busy` forced to true or false, and the by-reference `JobSource` returning an empty list. Two tests now cover them; a re-run on those lines catches all three. A fourth miss, `Dispatch::finished` replaced by an empty list, is equivalent to the default body and needs no test. The record also adds a third run on the two timed-out mutants of `session_proto.rs`: one is caught, the other is detected by failed assertions and by a hang. Results are in `docs/MEASUREMENTS.md`. Dependencies: `configurant` 0.15.0 to 0.15.7 and `ureq` 3.6.0 to 3.6.1 (patch releases). No source code outside the test module changed.

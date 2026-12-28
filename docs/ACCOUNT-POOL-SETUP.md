@@ -37,7 +37,7 @@ refuses unless the deployed `spawn-runner.exe` has the hash you pass.
 2. Elevated (a Windows Hello or UAC prompt is the approval): the same line plus `-Apply`.
    It prints `APPLY` per step and `PASS`/`FAIL` per property read back; the exit code is non-zero if any failed.
    Safe to re-run (each account gets a new random password and its task is re-registered).
-3. Not elevated, after it passes: set `ANTSPAWN_POOL=antspawn-pool1:AntSpawnPool1,antspawn-pool2:AntSpawnPool2,antspawn-pool3:AntSpawnPool3,antspawn-pool4:AntSpawnPool4` and
+3. Not elevated, after it passes (this also turns the pool on for `spawn session`): set `ANTSPAWN_POOL=antspawn-pool1:AntSpawnPool1,antspawn-pool2:AntSpawnPool2,antspawn-pool3:AntSpawnPool3,antspawn-pool4:AntSpawnPool4` and
    `ANTSPAWN_POOL_PROBE=<spawn-probe.exe the accounts can run>`, run `cargo test --test account_pool -- --nocapture` and record the
    result in `docs/MEASUREMENTS.md` (date, ref). Only a pass flips the matrix rows.
 

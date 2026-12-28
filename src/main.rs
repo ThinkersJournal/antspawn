@@ -144,8 +144,9 @@ fn session(
     };
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
+    let registry = launchers::pooled::session_registry()?;
     let s: Box<dyn antspawn::session::Session> = match root {
-        None => launchers::registry()
+        None => registry
             .open_session(launcher, &needs)
             .map_err(|e| e.to_string())?,
         Some(root) => {
@@ -154,7 +155,7 @@ fn session(
                 Some(w) => antspawn::workspace::Mode::parse(w)?,
                 None => antspawn::workspace::Mode::default(),
             };
-            let ws = launchers::registry()
+            let ws = registry
                 .open_workspace_session(
                     launcher,
                     &needs,

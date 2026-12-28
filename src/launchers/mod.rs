@@ -3,6 +3,7 @@
 
 pub mod account;
 pub mod naive;
+pub mod pooled;
 pub mod windows_sandbox;
 
 pub use account::Account;
