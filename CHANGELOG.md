@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.19 — bind measured further, ROADMAP row 28
+
+Real-account tests for the owner and access list of files made in a `bind` session, more than one batch of protected folders, and a launcher killed during `open`; the hard-link test now expects `close` to name files with two names. A file whose link count cannot be read is no longer reported only as having more than one name. Results in `docs/MEASUREMENTS.md` 2026-12-28.
+
 ## 0.3.18 — account pool in `spawn session`, dependencies
 
 `spawn session` uses the account pool when `ANTSPAWN_POOL=account:task,...` is set: each session leases one account under `%ProgramData%\antspawn-pool` (or `ANTSPAWN_ROOT`). A malformed value, or a pool together with `ANTSPAWN_ACCOUNT`/`ANTSPAWN_TASK`, is refused, and `bind` mode is refused for the pool. Tested with fakes; no live pool run. `tests/account_pool.rs` now reads the pool tree the setup script makes (it read the single account's). `thiserror` 2.0.24 to 2.0.27; the other direct dependencies were at their newest crates.io versions on 2026-12-28.
